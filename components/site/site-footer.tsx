@@ -1,3 +1,4 @@
+import { LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { site, telLink, whatsappLink } from "@/lib/site";
 import { NAV_LINKS } from "./nav-links";
@@ -72,6 +73,15 @@ export function SiteFooter() {
                   </Link>
                 </li>
               ))}
+              <li>
+                <Link
+                  href="/admin/login"
+                  className="-my-1 inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 hover:border-ink/20 hover:text-ink"
+                >
+                  <LockKeyhole aria-hidden className="size-3.5" />
+                  Staff login
+                </Link>
+              </li>
             </ul>
           </nav>
         </div>

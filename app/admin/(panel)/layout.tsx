@@ -39,7 +39,7 @@ function ShellSkeleton() {
         </div>
       </div>
       <div className="min-w-0 flex-1">
-        <DemoBanner />
+        <DemoBanner admin />
         <div className="p-6">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="mt-6 h-64 rounded-xl" />

@@ -1,6 +1,6 @@
 // Builds the salon's logo files from one source image (default public/logo.png, transparent PNG):
 //   public/site/logo.png       the wordmark, trimmed to its letters (site header)
-//   public/site/logo-mark.png  square mark: the first letter in white on a tile of the logo's colour
+//   public/site/logo-mark.png  square mark: the leftmost letter in white on a tile of the logo's colour
 //   app/icon.png, app/apple-icon.png  favicon and home-screen icon (Next picks these up)
 // Usage: npm run brand:icons [-- path/to/logo.png]. Rerun whenever the logo or brand colour changes,
 // then update `logo` in lib/site.ts if the printed size differs.
@@ -15,7 +15,7 @@ const header = await sharp(wordmark.data).resize({ width: 640, withoutEnlargemen
 await sharp(header.data).toFile("public/site/logo.png");
 console.log(`public/site/logo.png  ${header.info.width}×${header.info.height}`);
 
-/* Mark: the first glyph of the top line, found from the alpha channel. */
+/* Mark: the leftmost letter, found from the alpha channel. */
 const { data, info } = await sharp(wordmark.data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 // The tile takes the logo's own colour (average of its solid pixels), so the icon matches the logo.
 const sum = [0, 0, 0];
@@ -28,15 +28,40 @@ for (let i = 0; i < data.length; i += 4) {
   count++;
 }
 const brand = `#${sum.map((v) => Math.round(v / count).toString(16).padStart(2, "0")).join("")}`;
-const solid = (x, y) => data[(y * info.width + x) * 4 + 3] > 40;
-// The top line ends at the first fully empty row (the gap above any second line of text).
-let lineBottom = 0;
-while (lineBottom < info.height && [...Array(info.width).keys()].some((x) => solid(x, lineBottom))) lineBottom++;
-// The first glyph ends at the first empty column within that line.
-let glyphRight = 0;
-while (glyphRight < info.width && [...Array(lineBottom).keys()].some((y) => solid(glyphRight, y))) glyphRight++;
+// The leftmost letter is the shape (4-connected solid pixels) touching the leftmost solid column.
+// Shapes, not row/column gaps: in stacked or tight logos the lines overlap and letters touch.
+const W = info.width;
+const H = info.height;
+const alphaAt = (x, y) => data[(y * W + x) * 4 + 3];
+let seed = null;
+for (let x = 0; x < W && !seed; x++) for (let y = 0; y < H; y++) if (alphaAt(x, y) > 128) { seed = [x, y]; break; }
+if (!seed) throw new Error("No solid pixels in the logo: is it a transparent PNG?");
+const inShape = new Uint8Array(W * H);
+const stack = [seed];
+inShape[seed[1] * W + seed[0]] = 1;
+while (stack.length) {
+  const [x, y] = stack.pop();
+  for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H || inShape[ny * W + nx] || alphaAt(nx, ny) <= 128) continue;
+    inShape[ny * W + nx] = 1;
+    stack.push([nx, ny]);
+  }
+}
+// Keep the soft anti-aliased edge: pixels next to the shape count too.
+let [left, top, right, bottom] = [W, H, 0, 0];
+const glyphPixels = Buffer.alloc(W * H * 4);
+for (let y = 0; y < H; y++)
+  for (let x = 0; x < W; x++) {
+    const near = inShape[y * W + x] || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => inShape[(y + dy) * W + (x + dx)] && x + dx >= 0 && x + dx < W && y + dy >= 0 && y + dy < H);
+    if (!near) continue;
+    glyphPixels.set(data.subarray((y * W + x) * 4, (y * W + x) * 4 + 4), (y * W + x) * 4);
+    [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+  }
 
-const glyph = await sharp(wordmark.data).extract({ left: 0, top: 0, width: glyphRight, height: lineBottom }).toBuffer();
+const glyph = await sharp(glyphPixels, { raw: { width: W, height: H, channels: 4 } })
+  .extract({ left, top, width: right - left + 1, height: bottom - top + 1 })
+  .png()
+  .toBuffer();
 const SIZE = 512;
 const inner = Math.round(SIZE * 0.62);
 // White letter: keep the glyph's alpha, paint it white.

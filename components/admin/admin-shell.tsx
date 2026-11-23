@@ -400,7 +400,7 @@ export function AdminShell({ user, brand, children }: { user: ShellUser; brand: 
               </aside>
 
               <div className="flex min-w-0 flex-1 flex-col">
-                <DemoBanner />
+                <DemoBanner admin />
                 <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
                   <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
                     <SheetTrigger asChild>
