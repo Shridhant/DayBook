@@ -59,7 +59,7 @@ export default async function HomePage() {
   return (
     <main>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(catalog)).replace(/</g, "\\u003c") }} />
-      <Hero image={heroImage} staff={catalog.staff} categories={catalog.categories} />
+      <Hero image={heroImage} staff={catalog.team} categories={catalog.categories} />
       <ServicesSection catalog={catalog} />
       <PortfolioSection items={portfolio} categories={catalog.categories} />
       {reels.length > 0 && (
@@ -76,7 +76,7 @@ export default async function HomePage() {
           <ReelsCarousel posts={reels} instagramUrl={site.instagramUrl} />
         </PageSection>
       )}
-      <TeamSection staff={catalog.staff} />
+      <TeamSection staff={catalog.team} />
       <TestimonialsSection testimonials={testimonials} reviewReels={reviewReels} />
       <VisitSection openingHours={catalog.openingHours} />
       <CtaBand />

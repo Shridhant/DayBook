@@ -43,10 +43,13 @@ export type CalendarProps = {
   showToday?: boolean;
   /** Focus the selected (or first open) day on mount, e.g. inside a popover. */
   autoFocus?: boolean;
+  /** `public`: the customer booking page (wider, larger text, 44px controls). */
+  size?: "app" | "public";
   className?: string;
 };
 
-export function Calendar({ value, onChange, month: monthProp, onMonthChange, minDate, maxDate, disabledDates, showToday = false, autoFocus = false, className }: CalendarProps) {
+export function Calendar({ value, onChange, month: monthProp, onMonthChange, minDate, maxDate, disabledDates, showToday = false, autoFocus = false, size = "app", className }: CalendarProps) {
+  const pub = size === "public";
   const today = useIstToday();
   const reduce = useReducedMotion();
   const rules: DateRules = { min: minDate, max: maxDate, disabled: disabledDates };
@@ -83,7 +86,7 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
     return () => observer.disconnect();
   }, [ready]);
 
-  if (!visible) return <div className={cn("aspect-[7/7.6] w-[min(100%,328px)]", className)} aria-hidden />;
+  if (!visible) return <div className={cn("aspect-[7/7.6]", pub ? "w-full max-w-[360px]" : "w-[min(100%,328px)]", className)} aria-hidden />;
 
   const { offset, days, rows } = monthGrid(visible);
   const label = monthLabel(visible);
@@ -137,9 +140,9 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
       };
 
   return (
-    <section ref={root} className={cn("w-[min(100%,328px)] select-none", className)} aria-labelledby={labelId}>
+    <section ref={root} className={cn(pub ? "w-full max-w-[360px]" : "w-[min(100%,328px)]", "select-none", className)} aria-labelledby={labelId}>
       <div className="mb-2 flex items-center justify-between gap-2 pl-1.5">
-        <h2 id={labelId} className="relative flex h-6 min-w-0 items-center overflow-hidden text-[14px] font-semibold">
+        <h2 id={labelId} className={cn("relative flex h-6 min-w-0 items-center overflow-hidden font-semibold", pub ? "text-[16px]" : "text-[14px]")}>
           <AnimatePresence mode="popLayout" initial={false} custom={direction}>
             <motion.span
               key={visible}
@@ -169,10 +172,10 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
               Today
             </button>
           )}
-          <NavButton label="Previous month" disabled={!canPrev} onClick={() => canPrev && goMonth(addMonths(visible, -1))}>
+          <NavButton large={pub} label="Previous month" disabled={!canPrev} onClick={() => canPrev && goMonth(addMonths(visible, -1))}>
             <ChevronLeft />
           </NavButton>
-          <NavButton label="Next month" disabled={!canNext} onClick={() => canNext && goMonth(addMonths(visible, 1))}>
+          <NavButton large={pub} label="Next month" disabled={!canNext} onClick={() => canNext && goMonth(addMonths(visible, 1))}>
             <ChevronRight />
           </NavButton>
         </div>
@@ -180,7 +183,7 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
 
       <div className="grid grid-cols-7 gap-0.5 pb-1" aria-hidden>
         {WEEKDAY_LETTERS.map((d) => (
-          <span key={d} className="text-center text-[11px] font-medium text-muted">
+          <span key={d} className={cn("text-center font-medium text-muted", pub ? "text-[12px]" : "text-[11px]")}>
             {d}
           </span>
         ))}
@@ -202,6 +205,8 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
                     const day = days[r * 7 + c - offset];
                     if (!day) return <span key={c} role="gridcell" aria-hidden className="aspect-square" />;
                     const open = isSelectable(day, rules);
+                    // Strike through only days blocked inside the range (closed); days before/after it are just faded.
+                    const inRange = (!minDate || day >= minDate) && (!maxDate || day <= maxDate);
                     const selected = day === value;
                     const isToday = day === today;
                     return (
@@ -217,9 +222,10 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
                           onKeyDown={(e) => onKeyDown(e, day)}
                           onFocus={() => setFocused(day)}
                           className={cn(
-                            "relative isolate flex size-full items-center justify-center rounded-lg text-[13px] tabular-nums outline-none transition-colors",
+                            "relative isolate flex size-full items-center justify-center rounded-lg tabular-nums outline-none transition-colors",
+                            pub ? "rounded-xl text-[15px]" : "text-[13px]",
                             "focus-visible:ring-2 focus-visible:ring-accent/40",
-                            open ? (selected ? "font-semibold text-white" : "text-ink hover:bg-hover") : "cursor-not-allowed text-muted/45 line-through decoration-muted/30",
+                            open ? (selected ? "font-semibold text-white" : "text-ink hover:bg-hover") : cn("cursor-not-allowed text-muted/45", inRange && "line-through decoration-muted/40"),
                           )}
                         >
                           {selected && (
@@ -227,7 +233,7 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
                               layoutId="calendar-selection"
                               aria-hidden
                               transition={reduce ? { duration: 0 } : PILL_SPRING}
-                              className="absolute inset-0 -z-10 rounded-lg bg-accent shadow-[0_1px_2px_rgb(0_0_0/0.15)]"
+                              className={cn("absolute inset-0 -z-10 bg-accent shadow-[0_1px_2px_rgb(0_0_0/0.15)]", pub ? "rounded-xl" : "rounded-lg")}
                             />
                           )}
                           {parseDateKey(day)?.day}
@@ -246,14 +252,17 @@ export function Calendar({ value, onChange, month: monthProp, onMonthChange, min
   );
 }
 
-function NavButton({ label, disabled, onClick, children }: { label: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+function NavButton({ label, disabled, large, onClick, children }: { label: string; disabled: boolean; large: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
       aria-label={label}
       aria-disabled={disabled || undefined}
       onClick={onClick}
-      className="inline-flex size-7 items-center justify-center rounded-lg text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 aria-disabled:pointer-events-none aria-disabled:opacity-35 [&_svg]:size-4"
+      className={cn(
+        "inline-flex items-center justify-center text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/40 aria-disabled:pointer-events-none aria-disabled:opacity-35",
+        large ? "size-11 rounded-full [&_svg]:size-5" : "size-7 rounded-lg [&_svg]:size-4",
+      )}
     >
       {children}
     </button>

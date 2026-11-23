@@ -148,7 +148,7 @@ settings          booking_amount_type (fixed|percent), booking_amount_value, can
                   slot_interval_min, booking_window_days, lead_time_min, hold_minutes
 services          id, name, category, description, price_paise, duration_min,
                   booking_amount_override_paise?, active, sort_order
-staff             id, name, photo_path, bio, specialties, active, sort_order
+staff             id, name, photo_path, bio, specialties, active (bookable), show_on_website, sort_order
 staff_services    staff_id, service_id, price_override_paise? (NULL in phase 1; for seniority pricing later)
 staff_shifts      staff_id, weekday (0=Sun), start_time, end_time
 staff_leave       staff_id, start_at, end_at, reason, status (requested|approved|rejected)

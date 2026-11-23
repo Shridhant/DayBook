@@ -12,7 +12,10 @@ export type StaffListItem = {
   name: string;
   specialties: string | null;
   photoPath: string | null;
+  /** Bookable online. */
   active: boolean;
+  /** Shown in the website's team section. */
+  showOnWebsite: boolean;
   skillCount: number;
   workDays: number[];
   sortOrder: number;
@@ -27,6 +30,7 @@ export type StaffDetail = {
   specialties: string | null;
   photoPath: string | null;
   active: boolean;
+  showOnWebsite: boolean;
   sortOrder: number;
   serviceIds: string[];
   shifts: { weekday: number; start: string; end: string }[];
@@ -36,9 +40,9 @@ export type StaffDetail = {
 
 export async function listStaffAdmin(): Promise<StaffListItem[]> {
   const rows = await sql<
-    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; sort_order: number; skill_count: number; work_days: number[] | null }[]
+    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number; skill_count: number; work_days: number[] | null }[]
   >`
-    select st.id, st.name, st.specialties, st.photo_path, st.active, st.sort_order,
+    select st.id, st.name, st.specialties, st.photo_path, st.active, st.show_on_website, st.sort_order,
            (select count(*)::int from staff_services ss where ss.staff_id = st.id) as skill_count,
            (select array_agg(distinct sh.weekday order by sh.weekday) from staff_shifts sh where sh.staff_id = st.id) as work_days
     from staff st order by st.active desc, st.sort_order, st.name`;
@@ -48,6 +52,7 @@ export async function listStaffAdmin(): Promise<StaffListItem[]> {
     specialties: r.specialties,
     photoPath: r.photo_path,
     active: r.active,
+    showOnWebsite: r.show_on_website,
     skillCount: r.skill_count,
     workDays: r.work_days ?? [],
     sortOrder: r.sort_order,
@@ -55,8 +60,8 @@ export async function listStaffAdmin(): Promise<StaffListItem[]> {
 }
 
 export async function getStaffDetail(id: string): Promise<StaffDetail | null> {
-  const [staff] = await sql<{ id: string; name: string; bio: string | null; specialties: string | null; photo_path: string | null; active: boolean; sort_order: number }[]>`
-    select id, name, bio, specialties, photo_path, active, sort_order from staff where id = ${id}`;
+  const [staff] = await sql<{ id: string; name: string; bio: string | null; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number }[]>`
+    select id, name, bio, specialties, photo_path, active, show_on_website, sort_order from staff where id = ${id}`;
   if (!staff) return null;
   const [skills, shifts, leave, [{ upcoming }]] = await Promise.all([
     sql<{ service_id: string }[]>`select service_id from staff_services where staff_id = ${id}`,
@@ -76,6 +81,7 @@ export async function getStaffDetail(id: string): Promise<StaffDetail | null> {
     specialties: staff.specialties,
     photoPath: staff.photo_path,
     active: staff.active,
+    showOnWebsite: staff.show_on_website,
     sortOrder: staff.sort_order,
     serviceIds: skills.map((s) => s.service_id),
     shifts: shifts.map((s) => ({
@@ -112,7 +118,7 @@ export async function createStaff(input: { name: string; specialties?: string; b
 
 export async function updateStaffProfile(
   id: string,
-  input: { name?: string; specialties?: string | null; bio?: string | null; photoPath?: string | null; active?: boolean; sortOrder?: number },
+  input: { name?: string; specialties?: string | null; bio?: string | null; photoPath?: string | null; active?: boolean; showOnWebsite?: boolean; sortOrder?: number },
 ) {
   const [current] = await sql<{ photo_path: string | null; name: string }[]>`select photo_path, name from staff where id = ${id}`;
   if (!current) throw notFound("Artist");
@@ -126,6 +132,7 @@ export async function updateStaffProfile(
       bio = ${input.bio === undefined ? sql`bio` : input.bio || null},
       photo_path = ${input.photoPath === undefined ? sql`photo_path` : input.photoPath},
       active = coalesce(${input.active ?? null}, active),
+      show_on_website = coalesce(${input.showOnWebsite ?? null}, show_on_website),
       sort_order = coalesce(${input.sortOrder ?? null}, sort_order)
     where id = ${id}`;
   if (input.photoPath !== undefined && current.photo_path !== input.photoPath) await deleteUpload(current.photo_path);

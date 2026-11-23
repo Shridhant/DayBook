@@ -21,8 +21,9 @@ import { InstagramIcon } from "@/components/ui/brand-icons";
 import { Chip, Code, Count, StatusPill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar, DateField } from "@/components/ui/calendar";
+import { NailPolishIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Section, Stat } from "@/components/ui/card";
-import { DateTile, FilterChip, OptionCard, SlotChip } from "@/components/ui/choice";
+import { FilterChip, OptionCard, SlotChip } from "@/components/ui/choice";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent, DialogTrigger, Sheet, SheetContent, SheetTrigger } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import {
@@ -81,7 +82,7 @@ function PublicKit() {
   const [filter, setFilter] = useState("all");
   const [picked, setPicked] = useState<string[]>(["gel-mani"]);
   const [staff, setStaff] = useState("any");
-  const [date, setDate] = useState(1);
+  const [date, setDate] = useState<string | null>(null);
   const [slot, setSlot] = useState("4:30 pm");
   const toast = useToast();
 
@@ -178,8 +179,8 @@ function PublicKit() {
               ].map((t) => (
                 <OptionCard key={t.id} layout="stack" indicator="none" selected={staff === t.id} onClick={() => setStaff(t.id)}>
                   {t.id === "any" ? (
-                    <span className="flex size-14 items-center justify-center rounded-full bg-hover">
-                      <Sparkles className="size-6 text-accent-hover" />
+                    <span className="flex size-14 items-center justify-center rounded-full bg-surface ring-1 ring-brand/20">
+                      <NailPolishIcon aria-hidden className="size-9 text-accent-hover" />
                     </span>
                   ) : (
                     <Avatar name={t.name} size="lg" />
@@ -193,12 +194,8 @@ function PublicKit() {
             </div>
           </Group>
 
-          <Group title="Date strip + time slots">
-            <div className="no-scrollbar -mx-4 flex snap-x gap-2 overflow-x-auto px-4">
-              {["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"].map((d, i) => (
-                <DateTile key={d} weekday={d} day={15 + i} selected={date === i} disabled={d === "Tue"} onClick={() => setDate(i)} />
-              ))}
-            </div>
+          <Group title="Booking calendar + time slots">
+            <Calendar size="public" value={date} onChange={setDate} disabledDates={(d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 2} />
             <p className="pt-2 text-[12px] font-medium uppercase tracking-[0.12em] text-accent-hover">Afternoon</p>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {["12:00 pm", "12:30 pm", "1:00 pm", "3:30 pm", "4:00 pm", "4:30 pm", "5:00 pm", "5:30 pm"].map((t, i) => (

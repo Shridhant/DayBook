@@ -6,7 +6,7 @@ import { Accent, DisplayTitle, Muted } from "@/components/ui/page-section";
 import { Rating } from "@/components/ui/rating";
 import { Reveal } from "@/components/ui/reveal";
 import { site } from "@/lib/site";
-import type { Catalog, CatalogStaff } from "@/server/catalog";
+import type { Catalog, CatalogTeamMember } from "@/server/catalog";
 
 const MAX_FACES = 4;
 
@@ -29,7 +29,7 @@ export function Hero({
   categories,
 }: {
   image: { src: string; alt: string } | undefined;
-  staff: CatalogStaff[];
+  staff: CatalogTeamMember[];
   categories: Catalog["categories"];
 }) {
   const showRating = site.googleRating !== null && site.googleReviewCount !== null;

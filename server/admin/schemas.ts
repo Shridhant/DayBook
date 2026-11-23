@@ -33,6 +33,7 @@ export const staffUpdateSchema = z.object({
   bio: optionalText(600).optional(),
   photoPath: uploadPath("staff").nullable().optional(),
   active: z.boolean().optional(),
+  showOnWebsite: z.boolean().optional(),
 });
 export const skillsSchema = z.object({ serviceIds: z.array(z.uuid()).max(200) });
 export const shiftsSchema = z.object({

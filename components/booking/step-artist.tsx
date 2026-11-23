@@ -1,9 +1,9 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Avatar } from "@/components/ui/avatar";
 import { OptionCard } from "@/components/ui/choice";
+import { NailPolishIcon } from "@/components/ui/icons";
 import type { CatalogStaff } from "@/server/catalog";
 import { StepHeading } from "./step-heading";
 
@@ -28,8 +28,8 @@ export function ArtistStep({
       ) : (
         <div className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-3">
           <OptionCard layout="stack" indicator="none" selected={staffId === null} onClick={() => onSelect(null)}>
-            <span className="flex size-14 items-center justify-center rounded-full bg-accent-soft">
-              <Sparkles aria-hidden className="size-6 text-accent-hover" />
+            <span className="flex size-14 items-center justify-center rounded-full bg-surface ring-1 ring-brand/20">
+              <NailPolishIcon aria-hidden className="size-9 text-accent-hover" />
             </span>
             <span>
               <span className="block text-[15px] font-medium">Any available</span>

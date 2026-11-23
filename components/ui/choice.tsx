@@ -53,45 +53,6 @@ export function SlotChip({
   );
 }
 
-/* ---------- DateTile: booking date strip ---------- */
-
-export function DateTile({
-  weekday,
-  day,
-  month,
-  selected,
-  className,
-  disabled,
-  ...props
-}: Omit<ComponentProps<"button">, "children"> & {
-  weekday: string;
-  day: number | string;
-  month?: string;
-  selected?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      disabled={disabled}
-      className={cn(
-        "flex h-[72px] w-16 shrink-0 snap-start flex-col items-center justify-center gap-0.5 rounded-xl border transition-colors duration-150",
-        "outline-none focus-visible:ring-3 focus-visible:ring-brand/30",
-        "disabled:cursor-not-allowed disabled:opacity-40",
-        selected ? "border-ink bg-ink text-surface" : "border-line bg-surface text-ink hover:bg-hover",
-        className,
-      )}
-      {...props}
-    >
-      <span className={cn("text-[12px] font-medium uppercase tracking-wide", selected ? "text-surface/70" : "text-muted")}>
-        {weekday}
-      </span>
-      <span className={cn("text-[20px] font-semibold tabular-nums leading-none", disabled && "line-through")}>{day}</span>
-      {month && <span className={cn("text-[11px]", selected ? "text-surface/70" : "text-muted")}>{month}</span>}
-    </button>
-  );
-}
-
 /* ---------- OptionCard: selectable service row / technician card ---------- */
 
 const optionCardVariants = cva(

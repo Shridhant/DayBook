@@ -7,7 +7,7 @@ import { createInstagramPost, deleteInstagramPost } from "@/server/admin/content
 import { categoryUpdateSchema, serviceSchema } from "@/server/admin/schemas";
 import { createService, deleteService, listServicesAdmin, updateCategory, updateService } from "@/server/admin/services-admin";
 import { addClosure, deleteClosure } from "@/server/admin/settings-admin";
-import { addLeave, createStaff, setStaffShifts, updateStaffProfile } from "@/server/admin/staff-admin";
+import { addLeave, createStaff, getStaffDetail, setStaffShifts, updateStaffProfile } from "@/server/admin/staff-admin";
 import { createTeamMember, listTeam, resetTeamPassword, updateTeamMember } from "@/server/admin/team";
 import { deleteUpload, readUpload, saveImage, saveVideo, uploadContentType } from "@/server/uploads";
 import { testSql } from "../helpers/test-db";
@@ -99,6 +99,17 @@ describe("staff", () => {
     expect(await readUpload(second.path)).not.toBeNull();
     await updateStaffProfile(ids.staffA, { photoPath: null });
     expect(await readUpload(second.path)).toBeNull();
+  });
+
+  it("keeps 'show on website' separate from 'bookable'", async () => {
+    const read = () => getStaffDetail(ids.staffA).then((d) => ({ active: d?.active, showOnWebsite: d?.showOnWebsite }));
+    // The owner case: on the website, not taking bookings.
+    await updateStaffProfile(ids.staffA, { active: false });
+    expect(await read()).toEqual({ active: false, showOnWebsite: true });
+    await updateStaffProfile(ids.staffA, { showOnWebsite: false, active: true });
+    expect(await read()).toEqual({ active: true, showOnWebsite: false });
+    await updateStaffProfile(ids.staffA, { showOnWebsite: true });
+    expect(await read()).toEqual({ active: true, showOnWebsite: true });
   });
 });
 

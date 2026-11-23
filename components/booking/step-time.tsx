@@ -3,9 +3,10 @@
 import { CalendarX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Alert } from "@/components/ui/alert";
-import { DateTile, SlotChip } from "@/components/ui/choice";
+import { Calendar } from "@/components/ui/calendar";
+import { SlotChip } from "@/components/ui/choice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { addDays, formatDate, formatMonthShort, formatWeekdayShort, istToday, parseDateKey, weekdayOf } from "@/lib/time";
+import { addDays, formatDate, istToday, weekdayOf } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
 import type { Catalog } from "@/server/catalog";
 import { ApiError, fetchAvailability, type AvailabilityDto, type SlotDto } from "./api";
@@ -67,6 +68,7 @@ export function TimeStep({
   }, [isClient, catalog]);
 
   const activeDate = date ?? days.find((d) => !d.closed)?.key ?? null;
+  const closedDays = useMemo(() => new Set(days.filter((d) => d.closed).map((d) => d.key)), [days]);
   const requestKey = activeDate ? JSON.stringify([activeDate, serviceIds, staffId, refreshKey]) : null;
   const [result, setResult] = useState<Result | null>(null);
 
@@ -98,66 +100,70 @@ export function TimeStep({
         </Alert>
       )}
 
-      <div className="no-scrollbar -mx-4 mt-6 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:scroll-px-0 sm:px-0" role="group" aria-label="Choose a date">
-        {days.length === 0
-          ? Array.from({ length: 7 }, (_, i) => <Skeleton key={i} className="h-[72px] w-16 shrink-0 rounded-xl" />)
-          : days.map((d) => (
-              <DateTile
-                key={d.key}
-                weekday={formatWeekdayShort(d.key)}
-                day={parseDateKey(d.key)?.day ?? ""}
-                month={formatMonthShort(d.key)}
-                selected={d.key === activeDate}
-                disabled={d.closed}
-                aria-label={`${formatDate(d.key)}${d.closed ? " (closed)" : ""}`}
-                onClick={() => onDate(d.key)}
-              />
-            ))}
-      </div>
+      {/* Stacked: the summary card already takes the side column, so times get the full width. */}
+      <div className="mt-6 space-y-6">
+        <div className="min-w-0">
+          {days.length === 0 ? (
+            <Skeleton className="aspect-[7/7.4] w-full max-w-[360px] rounded-xl" />
+          ) : (
+            <Calendar
+              size="public"
+              value={activeDate}
+              onChange={onDate}
+              minDate={days[0].key}
+              maxDate={days[days.length - 1].key}
+              disabledDates={(d) => closedDays.has(d)}
+            />
+          )}
+        </div>
 
-      <div className="mt-6 min-h-48" aria-live="polite" aria-busy={loading}>
-        {loading ? (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-11 rounded-full" />
-            ))}
+        <div className="min-w-0">
+          {activeDate && <p className="mb-3 border-t border-line pt-5 text-[15px] font-medium">Times on {formatDate(activeDate)}</p>}
+          <div className="min-h-48" aria-live="polite" aria-busy={loading}>
+            {loading ? (
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {Array.from({ length: 8 }, (_, i) => (
+                  <Skeleton key={i} className="h-11 rounded-full" />
+                ))}
+              </div>
+            ) : error ? (
+              <Alert tone="danger">{error}</Alert>
+            ) : data?.closedReason ? (
+              <EmptyDay message={closedMessages[data.closedReason]} />
+            ) : !data || data.slots.length === 0 ? (
+              <EmptyDay
+                message={
+                  activeDate === istToday()
+                    ? "No more times left today. Pick another date."
+                    : `Fully booked on ${activeDate ? formatDate(activeDate) : "this day"}. Try another date${staffId ? " or 'Any available'" : ""}.`
+                }
+              />
+            ) : (
+              <div className="space-y-5">
+                {GROUPS.map((group) => {
+                  const slots = data.slots.filter((s) => group.test(s.minutes));
+                  if (slots.length === 0) return null;
+                  return (
+                    <div key={group.label}>
+                      <p className="text-[12px] font-medium tracking-[0.12em] text-accent-hover uppercase">{group.label}</p>
+                      <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
+                        {slots.map((slot) => (
+                          <SlotChip
+                            key={slot.minutes}
+                            selected={date === activeDate && slotMinutes === slot.minutes}
+                            onClick={() => activeDate && onPick(activeDate, slot)}
+                          >
+                            {slot.label}
+                          </SlotChip>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        ) : error ? (
-          <Alert tone="danger">{error}</Alert>
-        ) : data?.closedReason ? (
-          <EmptyDay message={closedMessages[data.closedReason]} />
-        ) : !data || data.slots.length === 0 ? (
-          <EmptyDay
-            message={
-              activeDate === istToday()
-                ? "No more times left today. Pick another date."
-                : `Fully booked on ${activeDate ? formatDate(activeDate) : "this day"}. Try another date${staffId ? " or 'Any available'" : ""}.`
-            }
-          />
-        ) : (
-          <div className="space-y-5">
-            {GROUPS.map((group) => {
-              const slots = data.slots.filter((s) => group.test(s.minutes));
-              if (slots.length === 0) return null;
-              return (
-                <div key={group.label}>
-                  <p className="text-[12px] font-medium tracking-[0.12em] text-accent-hover uppercase">{group.label}</p>
-                  <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
-                    {slots.map((slot) => (
-                      <SlotChip
-                        key={slot.minutes}
-                        selected={date === activeDate && slotMinutes === slot.minutes}
-                        onClick={() => activeDate && onPick(activeDate, slot)}
-                      >
-                        {slot.label}
-                      </SlotChip>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        </div>
       </div>
     </section>
   );

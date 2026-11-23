@@ -53,7 +53,8 @@ export function StaffEditor({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-xl font-semibold tracking-tight">{staff.name}</h2>
-            <StatusPill tone={staff.active ? "success" : "neutral"}>{staff.active ? "Bookable" : "Hidden from booking"}</StatusPill>
+            <StatusPill tone={staff.active ? "success" : "neutral"}>{staff.active ? "Bookable" : "Not bookable"}</StatusPill>
+            <StatusPill tone={staff.showOnWebsite ? "accent" : "neutral"}>{staff.showOnWebsite ? "On website" : "Hidden from website"}</StatusPill>
           </div>
           <p className="mt-0.5 truncate text-[13px] text-muted">
             {[
@@ -116,7 +117,14 @@ function SaveBar({ show, busy, disabled, label, onSave, onReset }: { show: boole
 
 function ProfileSection({ staff, canEdit }: { staff: StaffDetail; canEdit: boolean }) {
   const { run, busy } = useMutation();
-  const initial = { name: staff.name, specialties: staff.specialties ?? "", bio: staff.bio ?? "", photo: staff.photoPath, active: staff.active };
+  const initial = {
+    name: staff.name,
+    specialties: staff.specialties ?? "",
+    bio: staff.bio ?? "",
+    photo: staff.photoPath,
+    active: staff.active,
+    showOnWebsite: staff.showOnWebsite,
+  };
   const [form, setForm] = useState(initial);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
@@ -126,7 +134,14 @@ function ProfileSection({ staff, canEdit }: { staff: StaffDetail; canEdit: boole
       () =>
         adminFetch(`/api/admin/staff/${staff.id}`, {
           method: "PATCH",
-          body: { name: form.name, specialties: form.specialties, bio: form.bio, photoPath: form.photo, active: form.active },
+          body: {
+            name: form.name,
+            specialties: form.specialties,
+            bio: form.bio,
+            photoPath: form.photo,
+            active: form.active,
+            showOnWebsite: form.showOnWebsite,
+          },
         }),
       "Profile saved",
     );
@@ -147,13 +162,20 @@ function ProfileSection({ staff, canEdit }: { staff: StaffDetail; canEdit: boole
           <Field label="Short bio" hint="Optional">
             <Textarea rows={2} value={form.bio} maxLength={600} onChange={(e) => set({ bio: e.target.value })} />
           </Field>
-          <label className="flex items-start justify-between gap-4 rounded-lg border border-line px-3 py-2.5">
-            <span>
-              <span className="block text-[13px] font-medium">Bookable online</span>
-              <span className="block text-xs text-muted">Turn off to hide this artist from the booking page and website.</span>
-            </span>
-            <Switch checked={form.active} onCheckedChange={(active) => set({ active })} />
-          </label>
+          <div className="divide-y divide-line rounded-lg border border-line">
+            <ToggleRow
+              label="Show on website"
+              hint="Appears in the team section of the website."
+              checked={form.showOnWebsite}
+              onChange={(showOnWebsite) => set({ showOnWebsite })}
+            />
+            <ToggleRow
+              label="Bookable online"
+              hint="Customers can pick this artist on the booking page. Turn off for someone who's on the website but doesn't take bookings."
+              checked={form.active}
+              onChange={(active) => set({ active })}
+            />
+          </div>
           {!form.active && staff.active && staff.upcomingBookings > 0 && (
             <p className="text-xs text-warning">
               {staff.upcomingBookings} upcoming booking{staff.upcomingBookings === 1 ? "" : "s"} stay on the calendar; reassign them first.
@@ -163,6 +185,18 @@ function ProfileSection({ staff, canEdit }: { staff: StaffDetail; canEdit: boole
       </fieldset>
       {canEdit && <SaveBar show={dirty} busy={busy} disabled={form.name.trim().length < 2} label="Save profile" onSave={save} onReset={() => setForm(initial)} />}
     </Row>
+  );
+}
+
+function ToggleRow({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex items-start justify-between gap-4 px-3 py-2.5">
+      <span>
+        <span className="block text-[13px] font-medium">{label}</span>
+        <span className="block text-xs text-muted">{hint}</span>
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </label>
   );
 }
 

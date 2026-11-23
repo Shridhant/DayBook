@@ -68,7 +68,12 @@ export function StaffList({ staff, canEdit }: { staff: StaffListItem[]; canEdit:
                   </td>
                   <td className="td whitespace-nowrap text-muted">{s.workDays.length ? s.workDays.map((d) => DAYS[d]).join(" ") : "No shifts"}</td>
                   <td className="td tabular-nums">{s.skillCount}</td>
-                  <td className="td">{s.active ? <Chip tone="success">Active</Chip> : <Chip>Inactive</Chip>}</td>
+                  <td className="td">
+                    <span className="flex flex-wrap gap-1">
+                      {s.active ? <Chip tone="success">Bookable</Chip> : <Chip>Not bookable</Chip>}
+                      {s.showOnWebsite ? <Chip tone="accent">On website</Chip> : <Chip>Hidden</Chip>}
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>

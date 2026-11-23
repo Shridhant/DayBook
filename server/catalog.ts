@@ -32,11 +32,24 @@ export type CatalogStaff = {
   serviceIds: string[];
 };
 
+/** An artist shown on the website (team section, hero faces); `bookable` = takes online bookings. */
+export type CatalogTeamMember = {
+  id: string;
+  slug: string;
+  name: string;
+  specialties: string | null;
+  photoPath: string | null;
+  bookable: boolean;
+};
+
 export type Catalog = {
   /** `imagePath`: cover photo; categories with one are shown as photo tiles on the landing page. */
   categories: { id: string; slug: string; name: string; imagePath: string | null }[];
   services: CatalogService[];
+  /** Bookable artists (booking flow). */
   staff: CatalogStaff[];
+  /** Artists shown on the website, bookable or not (staff.show_on_website). */
+  team: CatalogTeamMember[];
   /** Opening hours by weekday (0 = Sunday); missing = closed. Minutes since IST midnight. */
   openingHours: Partial<Record<Weekday, { opens: number; closes: number }>>;
   /** Upcoming whole-day closures, "YYYY-MM-DD". */
@@ -50,7 +63,7 @@ export async function getCatalog(): Promise<Catalog> {
   cacheLife("hours");
   cacheTag(CATALOG_TAG);
 
-  const [categories, services, staff, skills, hours, closures, [settings]] = await Promise.all([
+  const [categories, services, staff, team, skills, hours, closures, [settings]] = await Promise.all([
     sql<{ id: string; slug: string; name: string; imagePath: string | null }[]>`
       select id, slug, name, image_path as "imagePath" from service_categories
       where exists (select 1 from services s where s.category_id = service_categories.id and s.active)
@@ -62,6 +75,8 @@ export async function getCatalog(): Promise<Catalog> {
       where s.active order by c.sort_order, s.sort_order, s.name`,
     sql<{ id: string; slug: string; name: string; specialties: string | null; photo_path: string | null }[]>`
       select id, slug, name, specialties, photo_path from staff where active order by sort_order, name`,
+    sql<{ id: string; slug: string; name: string; specialties: string | null; photo_path: string | null; active: boolean }[]>`
+      select id, slug, name, specialties, photo_path, active from staff where show_on_website order by sort_order, name`,
     sql<{ staff_id: string; service_id: string }[]>`
       select ss.staff_id, ss.service_id from staff_services ss
       join staff st on st.id = ss.staff_id and st.active
@@ -95,6 +110,7 @@ export async function getCatalog(): Promise<Catalog> {
       photoPath: s.photo_path,
       serviceIds: skills.filter((k) => k.staff_id === s.id).map((k) => k.service_id),
     })),
+    team: team.map((s) => ({ id: s.id, slug: s.slug, name: s.name, specialties: s.specialties, photoPath: s.photo_path, bookable: s.active })),
     openingHours: Object.fromEntries(
       hours.map((h) => [h.weekday, { opens: timeToMinutes(h.opens_at), closes: timeToMinutes(h.closes_at) }]),
     ),
