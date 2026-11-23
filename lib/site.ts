@@ -47,7 +47,7 @@ export const site: SiteConfig = {
   name: "The Nail Studio",
   // brand is the logo's pink; accent is a deeper shade so white button text stays readable (5:1).
   colors: { brand: "#F6407C", accent: "#D81B55", accentDeep: "#B00E40", accentSoft: "#FFE8EF" },
-  logo: { wordmark: { src: "/site/logo.png", width: 640, height: 149 }, mark: "/site/logo-mark.png" },
+  logo: { wordmark: { src: "/site/wordmark-aa292c9c.png", width: 640, height: 149 }, mark: "/site/mark-e288874e.png" },
   headline: { before: "Nails, done", highlight: "beautifully", after: "." },
   heroImage: { src: "/site/banner.png", alt: "A client painting her nails on a pink bed, surrounded by beauty products" },
   /** Registered business name for the policy pages (Razorpay checks it). Falls back to `name`. */

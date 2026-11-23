@@ -1,10 +1,16 @@
 // Builds the salon's logo files from one source image (default public/logo.png, transparent PNG):
-//   public/site/logo.png       the wordmark, trimmed to its letters (site header)
-//   public/site/logo-mark.png  square mark: the leftmost letter in white on a tile of the logo's colour
+//   public/site/wordmark-<hash>.png  the wordmark, trimmed to its letters (site header)
+//   public/site/mark-<hash>.png      square mark: the leftmost letter in white on a tile of the logo's colour
 //   app/icon.png, app/apple-icon.png  favicon and home-screen icon (Next picks these up)
-// Usage: npm run brand:icons [-- path/to/logo.png]. Rerun whenever the logo or brand colour changes,
-// then update `logo` in lib/site.ts if the printed size differs.
+// and points `logo` in lib/site.ts at them. Usage: npm run brand:icons [-- path/to/logo.png].
+// The content hash in the names matters: Next's image cache, browsers and Cloudflare keep an image by
+// its URL, so a new logo under an old name keeps showing the previous salon's logo after a deploy.
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import sharp from "sharp";
+
+const hashed = (prefix, buf) => `/site/${prefix}-${createHash("sha256").update(buf).digest("hex").slice(0, 8)}.png`;
+for (const f of readdirSync("public/site")) if (/^(logo|logo-mark|wordmark-\w+|mark-\w+)\.png$/.test(f)) unlinkSync(`public/site/${f}`);
 
 const source = process.argv[2] ?? "public/logo.png";
 
@@ -12,8 +18,9 @@ const source = process.argv[2] ?? "public/logo.png";
 const wordmark = await sharp(source).trim({ threshold: 10 }).png().toBuffer({ resolveWithObject: true });
 // Shown about 36px tall in the header: 640px wide is plenty for 3x screens and keeps it light.
 const header = await sharp(wordmark.data).resize({ width: 640, withoutEnlargement: true }).png({ compressionLevel: 9, palette: true }).toBuffer({ resolveWithObject: true });
-await sharp(header.data).toFile("public/site/logo.png");
-console.log(`public/site/logo.png  ${header.info.width}×${header.info.height}`);
+const wordmarkSrc = hashed("wordmark", header.data);
+writeFileSync(`public${wordmarkSrc}`, header.data);
+console.log(`public${wordmarkSrc}  ${header.info.width}×${header.info.height}`);
 
 /* Mark: the leftmost letter, found from the alpha channel. */
 const { data, info } = await sharp(wordmark.data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -77,7 +84,9 @@ const mark = await sharp(tile)
   .png({ compressionLevel: 9 })
   .toBuffer();
 
-await sharp(mark).resize(256, 256).toFile("public/site/logo-mark.png");
+const markPng = await sharp(mark).resize(256, 256).png().toBuffer();
+const markSrc = hashed("mark", markPng);
+writeFileSync(`public${markSrc}`, markPng);
 await sharp(mark).toFile("app/icon.png");
 // iOS masks its own rounded corners, so the home-screen icon is a full square.
 const square = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="${brand}"/></svg>`);
@@ -87,4 +96,11 @@ const apple = await sharp(square)
   .toBuffer();
 // sharp resizes before compositing in one pipeline, so shrink in a second step.
 await sharp(apple).resize(180, 180).toFile("app/apple-icon.png");
-console.log(`public/site/logo-mark.png, app/icon.png, app/apple-icon.png  (tile ${brand}, the logo's colour)`);
+console.log(`public${markSrc}, app/icon.png, app/apple-icon.png  (tile ${brand}, the logo's colour)`);
+
+const siteFile = "lib/site.ts";
+const logoLine = `  logo: { wordmark: { src: "${wordmarkSrc}", width: ${header.info.width}, height: ${header.info.height} }, mark: "${markSrc}" },`;
+const siteSource = readFileSync(siteFile, "utf8");
+if (!/^  logo: \{ wordmark: \{ src: ".*$/m.test(siteSource)) throw new Error(`No "logo:" line in ${siteFile}; set it by hand:\n${logoLine}`);
+writeFileSync(siteFile, siteSource.replace(/^  logo: \{ wordmark: \{ src: ".*$/m, logoLine));
+console.log(`${siteFile}: logo updated`);
