@@ -66,13 +66,19 @@ export const staggerDelay = (i: number) => Math.min(i, 20) * 0.015;
 
 /* ---------- Public site (DESIGN.md §11.6) ---------- */
 
-/** Scroll reveal for section headers and cards. */
-export const revealIn = {
-  initial: { opacity: 0, y: 12, filter: "blur(4px)" },
-  whileInView: { opacity: 1, y: 0, filter: "blur(0px)" },
-  viewport: { once: true, amount: 0.2 },
-  transition: { duration: 0.5, ease: "easeOut" } satisfies Transition,
-};
+/** The public site's one ease: a quick start and a long, soft settle. CSS twin: `ease-site` (globals.css). */
+export const SITE_EASE = [0.22, 1, 0.36, 1] as const;
 
-/** Public reveal stagger: 60ms per item, capped at 6. */
-export const revealStagger = (i: number) => Math.min(i, 6) * 0.06;
+/** Seconds. Long on purpose: the landing page should feel unhurried. */
+export const SITE_DURATION = { reveal: 1, line: 1.1, letter: 0.9, item: 0.8, wipe: 1.2, zoom: 1.8 } as const;
+
+/** Hero headline: one letter after another. */
+export const LETTER_STAGGER = 0.05;
+/** Cards and list items. */
+export const LIST_STAGGER = 0.07;
+
+/** Reveal once, when the element has come 10% above the bottom of the screen. */
+export const SITE_VIEWPORT = { once: true, margin: "0px 0px -10% 0px" } as const;
+
+/** With reduced motion on, only short opacity fades remain (transforms are dropped by MotionConfig). */
+export const REDUCED_FADE = 0.15;

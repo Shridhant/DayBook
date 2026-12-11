@@ -1,9 +1,10 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { MaskLine, Reveal } from "./reveal";
 
 /**
  * Public-site layout primitives (DESIGN.md §11.1–11.2).
- * Server components: no client JS.
+ * Server components; only the header's reveals (reveal.tsx) run on the client.
  */
 
 export function Container({ className, ...props }: ComponentProps<"div">) {
@@ -113,14 +114,23 @@ export function SectionHeader({
       )}
     >
       <div className={cn("min-w-0", center && "flex flex-col items-center")}>
-        {eyebrow && <SectionLabel>{eyebrow}</SectionLabel>}
-        <SectionTitle className={cn("max-w-[22ch]", eyebrow && "mt-3")}>{title}</SectionTitle>
+        {eyebrow && (
+          <Reveal>
+            <SectionLabel>{eyebrow}</SectionLabel>
+          </Reveal>
+        )}
+        <SectionTitle className={cn("max-w-[22ch]", eyebrow && "mt-3")}>
+          <MaskLine delay={0.1}>{title}</MaskLine>
+        </SectionTitle>
       </div>
       {(lead || actions) && (
-        <div className={cn("flex shrink-0 flex-col gap-4", center ? "items-center" : "md:max-w-[36ch] md:items-end md:text-right")}>
+        <Reveal
+          delay={0.25}
+          className={cn("flex shrink-0 flex-col gap-4", center ? "items-center" : "md:max-w-[36ch] md:items-end md:text-right")}
+        >
           {lead && <p className="text-[15px] leading-relaxed text-muted md:text-[16px]">{lead}</p>}
           {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-        </div>
+        </Reveal>
       )}
     </header>
   );

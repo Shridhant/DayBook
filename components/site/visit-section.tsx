@@ -4,6 +4,7 @@ import { MapPin, MessageCircle, Navigation, Phone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
+import { Reveal } from "@/components/ui/reveal";
 import { site, telLink, whatsappLink } from "@/lib/site";
 import { formatTime, istToday, weekdayOf, type Weekday } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
@@ -41,7 +42,7 @@ export function VisitSection({ openingHours }: { openingHours: Catalog["openingH
       {/* With a map: hours and contact on the left, map on the right. Without one, the hours span
           the panel (one row of days on laptops) instead of leaving the right half empty. */}
       <div className={cn("grid gap-10", site.address && "lg:grid-cols-2")}>
-        <div>
+        <Reveal>
           {site.address && (
             <p className="flex items-start gap-3 text-[17px]">
               <MapPin aria-hidden className="mt-1 size-5 shrink-0 text-accent-hover" />
@@ -76,9 +77,13 @@ export function VisitSection({ openingHours }: { openingHours: Catalog["openingH
               )}
             </div>
           )}
-        </div>
+        </Reveal>
 
-        {site.address && <LazyMap address={site.address} />}
+        {site.address && (
+          <Reveal delay={0.15} className="lg:h-full">
+            <LazyMap address={site.address} />
+          </Reveal>
+        )}
       </div>
     </PageSection>
   );
@@ -175,7 +180,7 @@ function LazyMap({ address }: { address: string }) {
   }, []);
 
   return (
-    <div ref={ref} className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-hover md:aspect-[16/9] lg:aspect-auto lg:min-h-80">
+    <div ref={ref} className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-hover md:aspect-[16/9] lg:aspect-auto lg:h-full lg:min-h-80">
       {load && (
         <iframe
           title={`Map showing ${address}`}

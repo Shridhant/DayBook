@@ -9,6 +9,7 @@ import { TeamSection } from "@/components/site/team-section";
 import { TestimonialsSection } from "@/components/site/testimonials-section";
 import { VisitSection } from "@/components/site/visit-section";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
+import { Reveal } from "@/components/ui/reveal";
 import { site } from "@/lib/site";
 import { minutesToTime } from "@/lib/time";
 import { getCatalog, type Catalog } from "@/server/catalog";
@@ -73,7 +74,9 @@ export default async function HomePage() {
             }
             lead="Tap a reel to watch it here."
           />
-          <ReelsCarousel posts={reels} instagramUrl={site.instagramUrl} />
+          <Reveal>
+            <ReelsCarousel posts={reels} instagramUrl={site.instagramUrl} />
+          </Reveal>
         </PageSection>
       )}
       <TeamSection staff={catalog.team} />

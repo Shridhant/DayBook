@@ -572,21 +572,24 @@ Touch-first versions of the app components. **Every input is at least 16px** (iO
 
 ### 11.6 Public motion
 
-Same libraries and springs as section 6, applied gently. Nothing should delay reading or tapping.
+Unhurried and editorial: **one ease, `[0.22, 1, 0.36, 1]`** (`SITE_EASE` in `lib/motion.ts`, `ease-site` in CSS) and **long durations, 0.8–1.8s** (`SITE_DURATION`). Everything reveals once and never blocks a tap. The components live in `components/ui/reveal.tsx`; the root layout wraps the app in `<MotionConfig reducedMotion="user">`. Overlays, tabs and the booking flow keep the springs from section 6. *(Changed at the owner's request, 2026-12-11; it replaces the earlier 0.5s blur reveals.)*
 
 | Element | Spec |
 |---|---|
-| Scroll reveal (section headers, cards) | `opacity 0, y 12, blur(4px)` → normal, 0.5s `easeOut`, once, `viewport={{ once: true, amount: 0.2 }}` |
-| Reveal stagger | 60ms per item, capped at 6 items |
-| Hero intro | Eyebrow → headline → lead → buttons, 70ms apart, 0.6s `easeOut`, `y 16 → 0` with blur clearing. The image fades in (no movement) so LCP isn't delayed. |
+| `Reveal` (eyebrows, leads, buttons, blocks) | `opacity 0, y 24` → normal, 1s, once, in view with a −10% bottom margin (`SITE_VIEWPORT`) |
+| `MaskLine` (section titles, hero photo line, CTA) | Overflow-hidden line; the inner text goes `y 110% → 0`, 1.1s |
+| Hero headline (`LetterStagger` + `Letters`) | Letters slide up one by one (`y 110% → 0`, 0.9s each), 0.05s apart, in reading order. Screen readers get the sentence as plain text. |
+| `RevealImage` (hero, category tiles, service cards, gallery, artists) | `clip-path` wipe upwards, `inset(100% 0 0 0) → inset(0)`, 1.2s, while the picture inside scales `1.15 → 1` over 1.8s (longer than the wipe). Then scroll parallax: the picture drifts ±8% of the frame (hero ±10%) and overhangs the frame so its edges never show. The hero photo wipes in on load, which delays LCP a little. |
+| Lists (`Stagger` + `StaggerItem`) | `staggerChildren 0.07`, each item `opacity 0, y 14` → normal, 0.8s. Items added later (tab or filter change) fade up on their own. |
+| Hover | Images scale to 1.07 (0.7s `ease-site`); arrows nudge 4px; colour swaps take 300ms (public buttons included) |
 | Tabs, chips, nav hover | Gliding pill on `PILL_SPRING` (section 6) |
 | Gallery filter | Items use `layout`; removed items fade out in 0.14s |
 | Lightbox / reel modal | `modalIn` (section 8); swipe between images with drag + spring |
 | Booking step change | Outgoing `opacity 0, x -12` (0.14s), incoming `opacity 0, x 12 → 0` (0.22s `easeOut`); reversed when going back |
 | Sticky CTA bar | `y 100% → 0` on `SURFACE_SPRING` |
-| Not allowed | Parallax, scroll-jacking, auto-advancing carousels, autoplaying video with sound, animations longer than 0.7s |
+| Not allowed | Scroll-jacking, auto-advancing carousels, autoplaying video with sound, parallax on anything but photos |
 
-`useReducedMotion()`: no reveals or transforms, show content immediately, keep only opacity fades of 0.15s or less.
+Reduced motion: `MotionConfig` drops every transform (lifts, slides, zoom, parallax); the components also drop staggers and clip wipes, keeping only opacity fades of 0.15s or less.
 
 ### 11.7 Performance and SEO (part of the design)
 
@@ -603,4 +606,4 @@ Same libraries and springs as section 6, applied gently. Nothing should delay re
 - Never white text on `#FF00AA`. Buttons use `--accent` (`#D6008F`).
 - Photos do the selling: big, consistent `4:5` crops, `rounded-2xl`, no filters or borders.
 - One dark moment per page (the final CTA band).
-- Motion reveals once, quickly, and never blocks a tap.
+- Motion reveals once and never blocks a tap.

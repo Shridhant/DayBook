@@ -1,5 +1,6 @@
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
 import { Rating } from "@/components/ui/rating";
+import { Reveal, Stagger, StaggerItem } from "@/components/ui/reveal";
 import { site } from "@/lib/site";
 import type { InstagramPost, Testimonial } from "@/server/content";
 import { ReelsCarousel } from "./reels";
@@ -25,7 +26,7 @@ export function TestimonialsSection({ testimonials, reviewReels }: { testimonial
               href={site.googleReviewsUrl || undefined}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 rounded-full border border-line px-4 py-2 text-[14px] hover:bg-hover"
+              className="flex items-center gap-2 rounded-full border border-line px-4 py-2 text-[14px] transition-colors duration-300 hover:bg-hover"
             >
               <Rating value={site.googleRating ?? 0} size={14} />
               <span className="font-medium tabular-nums">{site.googleRating}</span>
@@ -36,9 +37,9 @@ export function TestimonialsSection({ testimonials, reviewReels }: { testimonial
       />
 
       {testimonials.length > 0 && (
-        <ul className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:scroll-px-0 sm:px-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
+        <Stagger className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:scroll-px-0 sm:px-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
           {testimonials.map((t) => (
-            <li key={t.id} className="w-[85vw] max-w-sm shrink-0 snap-start lg:w-auto lg:max-w-none">
+            <StaggerItem key={t.id} className="w-[85vw] max-w-sm shrink-0 snap-start lg:w-auto lg:max-w-none">
               <figure className="flex h-full flex-col rounded-[20px] bg-canvas p-6 md:p-7">
                 <span aria-hidden className="text-[44px] leading-none font-medium text-brand">
                   &ldquo;
@@ -50,15 +51,15 @@ export function TestimonialsSection({ testimonials, reviewReels }: { testimonial
                   {t.serviceLabel && <span className="text-muted"> · {t.serviceLabel}</span>}
                 </figcaption>
               </figure>
-            </li>
+            </StaggerItem>
           ))}
-        </ul>
+        </Stagger>
       )}
 
       {reviewReels.length > 0 && (
-        <div className={testimonials.length > 0 ? "mt-10" : undefined}>
+        <Reveal className={testimonials.length > 0 ? "mt-10" : undefined}>
           <ReelsCarousel posts={reviewReels} instagramUrl="" />
-        </div>
+        </Reveal>
       )}
     </PageSection>
   );

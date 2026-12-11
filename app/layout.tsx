@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, JetBrains_Mono } from "next/font/google";
 import { DemoBanner } from "@/components/demo-banner";
+import { MotionProvider } from "@/components/ui/motion-provider";
 import { ToastProvider } from "@/components/ui/toast";
 import { THEME_SCRIPT } from "@/lib/admin-theme";
 import { env } from "@/lib/env";
@@ -42,7 +43,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="surface-public min-h-full">
         <DemoBanner />
-        <ToastProvider>{children}</ToastProvider>
+        <MotionProvider>
+          <ToastProvider>{children}</ToastProvider>
+        </MotionProvider>
       </body>
     </html>
   );

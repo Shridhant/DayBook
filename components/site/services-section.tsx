@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
+import { RevealImage, Stagger, StaggerItem } from "@/components/ui/reveal";
 import { Tabs } from "@/components/ui/tabs";
 import { formatINR } from "@/lib/money";
 import { formatDuration } from "@/lib/time";
@@ -75,21 +76,23 @@ export function ServicesSection({ catalog }: Props) {
       />
 
       {tiles.length > 0 && (
-        <ul className="mb-10 grid auto-rows-[150px] grid-cols-2 gap-2 sm:auto-rows-[190px] md:mb-14 md:grid-cols-4 md:gap-3 lg:auto-rows-[220px]">
+        <Stagger className="mb-10 grid auto-rows-[150px] grid-cols-2 gap-2 sm:auto-rows-[190px] md:mb-14 md:grid-cols-4 md:gap-3 lg:auto-rows-[220px]">
           {tiles.map((t, i) => (
-            <li key={t.id} className={tileSpan(i, tiles.length)}>
+            <StaggerItem key={t.id} className={tileSpan(i, tiles.length)}>
               <button
                 type="button"
                 onClick={() => openCategory(t.id)}
                 className="group relative block h-full w-full overflow-hidden rounded-[20px] bg-accent-soft text-left outline-none focus-visible:ring-3 focus-visible:ring-brand/40"
               >
-                <Image
-                  src={t.imagePath}
-                  alt=""
-                  fill
-                  sizes={i === 0 ? "(min-width: 768px) 50vw, 100vw" : "(min-width: 768px) 25vw, 50vw"}
-                  className="object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-[1.03]"
-                />
+                <RevealImage className="absolute inset-0">
+                  <Image
+                    src={t.imagePath}
+                    alt=""
+                    fill
+                    sizes={i === 0 ? "(min-width: 768px) 50vw, 100vw" : "(min-width: 768px) 25vw, 50vw"}
+                    className="object-cover transition-transform duration-700 ease-site group-hover:scale-[1.07]"
+                  />
+                </RevealImage>
                 <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/5 to-transparent" />
                 <span className="absolute inset-x-0 bottom-0 p-4 md:p-5">
                   <span
@@ -105,9 +108,9 @@ export function ServicesSection({ catalog }: Props) {
                   </span>
                 </span>
               </button>
-            </li>
+            </StaggerItem>
           ))}
-        </ul>
+        </Stagger>
       )}
 
       <div ref={menu} className="scroll-mt-24">
@@ -121,11 +124,11 @@ export function ServicesSection({ catalog }: Props) {
           value={category}
           onValueChange={setCategory}
         />
-        <ul className="mt-6 grid gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3" role="tabpanel">
+        <Stagger className="mt-6 grid gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3" role="tabpanel">
           {services.map((s) => (
             <ServiceCard key={s.id} service={s} />
           ))}
-        </ul>
+        </Stagger>
       </div>
     </PageSection>
   );
@@ -133,7 +136,7 @@ export function ServicesSection({ catalog }: Props) {
 
 function ServiceCard({ service: s }: { service: CatalogService }) {
   return (
-    <li>
+    <StaggerItem>
       <Link
         href={`/book?service=${s.slug}`}
         className="group block rounded-[20px] outline-none focus-visible:ring-3 focus-visible:ring-brand/40"
@@ -141,13 +144,15 @@ function ServiceCard({ service: s }: { service: CatalogService }) {
       >
         <div className="relative aspect-[4/3] overflow-hidden rounded-[20px] bg-accent-soft">
           {s.imagePath ? (
-            <Image
-              src={s.imagePath}
-              alt=""
-              fill
-              sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-              className="object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-[1.03]"
-            />
+            <RevealImage className="absolute inset-0">
+              <Image
+                src={s.imagePath}
+                alt=""
+                fill
+                sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+                className="object-cover transition-transform duration-700 ease-site group-hover:scale-[1.07]"
+              />
+            </RevealImage>
           ) : (
             <span
               aria-hidden
@@ -169,11 +174,11 @@ function ServiceCard({ service: s }: { service: CatalogService }) {
               <Clock aria-hidden className="size-3.5" /> {formatDuration(s.durationMin)}
             </p>
           </div>
-          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full border border-line text-ink transition-colors group-hover:border-accent group-hover:bg-accent group-hover:text-white">
-            <ArrowRight aria-hidden className="size-4" />
+          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full border border-line text-ink transition-colors duration-300 group-hover:border-accent group-hover:bg-accent group-hover:text-white">
+            <ArrowRight aria-hidden className="size-4 transition-transform duration-300 ease-site group-hover:translate-x-1" />
           </span>
         </div>
       </Link>
-    </li>
+    </StaggerItem>
   );
 }

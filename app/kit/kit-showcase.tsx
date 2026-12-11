@@ -42,7 +42,7 @@ import {
 import { Accent, DisplayTitle, Eyebrow, Lead, PageSection, SectionHeader } from "@/components/ui/page-section";
 import { Rating } from "@/components/ui/rating";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Reveal } from "@/components/ui/reveal";
+import { Letters, LetterStagger, MaskLine, Reveal, RevealImage, Stagger, StaggerItem } from "@/components/ui/reveal";
 import { Tabs } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { Checkbox, Switch } from "@/components/ui/toggle";
@@ -91,9 +91,22 @@ function PublicKit() {
       <PageSection>
         <Eyebrow>Nail studio · Gurugram</Eyebrow>
         <DisplayTitle className="mt-3">
-          Nails that get <Accent>noticed</Accent>.
+          <LetterStagger label="Nails that get noticed.">
+            <Letters text="Nails that get" />{" "}
+            <span className="whitespace-nowrap">
+              <Accent>
+                <Letters text="noticed" />
+              </Accent>
+              <Letters text="." />
+            </span>
+          </LetterStagger>
         </DisplayTitle>
-        <Lead className="mt-5">Gel, extensions and hand-painted art by a team of 12 artists. Book online in under a minute.</Lead>
+        <Reveal delay={0.4}>
+          <Lead className="mt-5">Gel, extensions and hand-painted art by a team of 12 artists. Book online in under a minute.</Lead>
+        </Reveal>
+        <p className="mt-5 text-[22px] font-medium tracking-[-0.02em]">
+          <MaskLine delay={0.6}>MaskLine: a line rising from behind its edge.</MaskLine>
+        </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button variant="primary" size="pub-lg" onClick={() => toast({ title: "Booking flow coming soon", tone: "info" })}>
             Book an appointment
@@ -133,16 +146,18 @@ function PublicKit() {
             </FilterChip>
           ))}
         </div>
-        <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+        <Stagger className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 8 }, (_, i) => (
-            <Reveal key={i} index={i}>
-              <div
-                className="aspect-[4/5] rounded-2xl bg-canvas"
-                style={{ backgroundImage: `linear-gradient(${140 + i * 25}deg, var(--accent-soft), var(--subtle))` }}
-              />
-            </Reveal>
+            <StaggerItem key={i}>
+              <RevealImage className="aspect-[4/5] rounded-2xl bg-canvas">
+                <div
+                  className="absolute inset-0"
+                  style={{ backgroundImage: `linear-gradient(${140 + i * 25}deg, var(--accent-soft), var(--subtle))` }}
+                />
+              </RevealImage>
+            </StaggerItem>
           ))}
-        </div>
+        </Stagger>
       </PageSection>
 
       <PageSection>

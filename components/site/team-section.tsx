@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
-import { Reveal } from "@/components/ui/reveal";
+import { RevealImage, Stagger, StaggerItem } from "@/components/ui/reveal";
 import type { CatalogTeamMember } from "@/server/catalog";
 
 function initials(name: string) {
@@ -29,9 +29,9 @@ export function TeamSection({ staff }: { staff: CatalogTeamMember[] }) {
         }
         lead="Book your favourite, or let us match you with whoever is free first."
       />
-      <ul className="grid grid-cols-2 gap-4 md:gap-6 lg:grid-cols-4">
-        {staff.map((s, i) => (
-          <Reveal key={s.id} as="li" index={i}>
+      <Stagger className="grid grid-cols-2 gap-4 md:gap-6 lg:grid-cols-4">
+        {staff.map((s) => (
+          <StaggerItem key={s.id}>
             {s.bookable ? (
               <Link
                 href={`/book?staff=${s.slug}`}
@@ -39,16 +39,19 @@ export function TeamSection({ staff }: { staff: CatalogTeamMember[] }) {
                 aria-label={`Book with ${s.name}`}
               >
                 <ArtistCard artist={s} />
-                <p className="mt-1 text-[14px] font-medium text-accent-hover [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-visible:opacity-100">
-                  Book with {s.name.split(" ")[0]} →
+                <p className="mt-1 text-[14px] font-medium text-accent-hover [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:duration-300 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-visible:opacity-100">
+                  Book with {s.name.split(" ")[0]}{" "}
+                  <span aria-hidden className="inline-block transition-transform duration-300 ease-site group-hover:translate-x-1">
+                    →
+                  </span>
                 </p>
               </Link>
             ) : (
               <ArtistCard artist={s} />
             )}
-          </Reveal>
+          </StaggerItem>
         ))}
-      </ul>
+      </Stagger>
     </PageSection>
   );
 }
@@ -58,13 +61,15 @@ function ArtistCard({ artist }: { artist: CatalogTeamMember }) {
     <>
       <div className="relative aspect-[4/5] overflow-hidden rounded-[20px] bg-hover">
         {artist.photoPath ? (
-          <Image
-            src={artist.photoPath}
-            alt={artist.name}
-            fill
-            sizes="(min-width: 1024px) 25vw, 50vw"
-            className="object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-[1.03]"
-          />
+          <RevealImage className="absolute inset-0">
+            <Image
+              src={artist.photoPath}
+              alt={artist.name}
+              fill
+              sizes="(min-width: 1024px) 25vw, 50vw"
+              className="object-cover transition-transform duration-700 ease-site group-hover:scale-[1.07]"
+            />
+          </RevealImage>
         ) : (
           <span
             aria-hidden

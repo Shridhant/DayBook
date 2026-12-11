@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FilterChip } from "@/components/ui/choice";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
+import { RevealImage, Stagger, StaggerItem } from "@/components/ui/reveal";
 import { modalIn, SURFACE_SPRING } from "@/lib/motion";
 import { useMotionSafe } from "@/lib/use-motion-safe";
 import type { Catalog } from "@/server/catalog";
@@ -56,29 +57,25 @@ export function PortfolioSection({ items, categories }: { items: PortfolioItem[]
         </div>
       )}
 
-      <motion.ul layout={!reduce} className="grid grid-cols-2 gap-x-3 gap-y-6 md:grid-cols-3 md:gap-x-4 md:gap-y-8 xl:grid-cols-4">
-        <AnimatePresence initial={false}>
+      <Stagger layout={!reduce} className="grid grid-cols-2 gap-x-3 gap-y-6 md:grid-cols-3 md:gap-x-4 md:gap-y-8 xl:grid-cols-4">
+        <AnimatePresence>
           {visible.map((item, index) => (
-            <motion.li
-              key={item.id}
-              layout={reduce ? false : "position"}
-              initial={reduce ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.14 } }}
-            >
+            <StaggerItem key={item.id} layout={reduce ? false : "position"} exit={{ opacity: 0, transition: { duration: 0.14 } }}>
               <button
                 type="button"
                 onClick={() => setOpen(index)}
                 className="group relative block aspect-[4/5] w-full overflow-hidden rounded-[20px] bg-canvas outline-none focus-visible:ring-3 focus-visible:ring-brand/40"
                 aria-label={`View ${item.caption ?? item.alt}`}
               >
-                <Image
-                  src={item.imagePath}
-                  alt={item.alt}
-                  fill
-                  sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
-                  className="object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-[1.03]"
-                />
+                <RevealImage className="absolute inset-0">
+                  <Image
+                    src={item.imagePath}
+                    alt={item.alt}
+                    fill
+                    sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
+                    className="object-cover transition-transform duration-700 ease-site group-hover:scale-[1.07]"
+                  />
+                </RevealImage>
               </button>
               {item.caption && (
                 <div className="mt-2.5 px-1">
@@ -86,10 +83,10 @@ export function PortfolioSection({ items, categories }: { items: PortfolioItem[]
                   {categoryName(item.categoryId) && <p className="truncate text-[13px] text-muted md:text-[14px]">{categoryName(item.categoryId)}</p>}
                 </div>
               )}
-            </motion.li>
+            </StaggerItem>
           ))}
         </AnimatePresence>
-      </motion.ul>
+      </Stagger>
 
       <Lightbox items={visible} index={open} onIndex={setOpen} />
     </PageSection>

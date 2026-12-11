@@ -45,8 +45,8 @@ export const buttonVariants = cva(
     compoundVariants: [
       // Public ghost buttons read as ink, not muted (§11.4).
       { variant: "ghost", size: ["pub-sm", "pub-md", "pub-lg", "pub-icon"], class: "text-ink" },
-      // Public focus ring uses the brand pink.
-      { size: ["pub-sm", "pub-md", "pub-lg", "pub-icon"], class: "focus-visible:ring-brand/30" },
+      // Public focus ring uses the brand pink; public colour swaps are slower (§11.6).
+      { size: ["pub-sm", "pub-md", "pub-lg", "pub-icon"], class: "focus-visible:ring-brand/30 duration-300 ease-site" },
     ],
     defaultVariants: { variant: "secondary", size: "sm" },
   },
