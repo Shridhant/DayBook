@@ -7,7 +7,8 @@ import { EmptyState } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { Checkbox } from "@/components/ui/toggle";
-import { canMove } from "@/lib/booking-status";
+import { canMove, type BookingStatus } from "@/lib/booking-status";
+import { newlyConfirmed } from "@/lib/calendar-live";
 import { dropProblem, snapToInterval } from "@/lib/calendar-move";
 import { formatDate, formatTime, istToday, toIst } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
@@ -17,6 +18,7 @@ import { BookingSheet } from "./booking-sheet";
 import { STATUS_LABEL } from "./booking-ui";
 import { movedToast, postMove } from "./move-booking-dialog";
 import { useBookingDrag, type DragTarget } from "./use-booking-drag";
+import { useLiveSchedule, type LiveStatus } from "./use-live-schedule";
 
 const PX_PER_MIN = 1.6; // 30 min = 48px: room for time + name + service at 13px
 const COLUMN_MIN_WIDTH = 168;
@@ -61,13 +63,38 @@ function durationOf(b: AdminBooking) {
 
 type PendingMove = { booking: AdminBooking; staffId: string; startMin: number };
 
+const NO_OVERRIDES: Record<string, AdminBooking> = {};
+/** How long a booking that just arrived stays highlighted. */
+const FRESH_MS = 10_000;
+
+function LiveBadge({ status }: { status: LiveStatus }) {
+  const live = status === "live";
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 text-[12px] text-muted"
+      title={live ? "New bookings and changes appear here on their own" : "Can't reach the server; retrying"}
+    >
+      <span aria-hidden className={cn("size-1.5 rounded-full", live ? "bg-success" : "bg-warning")} />
+      {live ? "Live" : "Reconnecting…"}
+    </span>
+  );
+}
+
 /** `initialSelectedId` opens that booking's panel straight away (a ⌘K search result links here). */
 export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: DaySchedule; initialSelectedId?: string | null }) {
   const router = useRouter();
   const toast = useToast();
   const [showCancelled, setShowCancelled] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
-  const [overrides, setOverrides] = useState<Record<string, AdminBooking>>({});
+  // Local copies after an action, shown until the refreshed server data arrives. Tied to the data
+  // they were made against, so a later refresh (a colleague's change) is never hidden behind them.
+  const [local, setLocal] = useState<{ base: DaySchedule; map: Record<string, AdminBooking> }>({ base: schedule, map: {} });
+  const overrides = local.base === schedule ? local.map : NO_OVERRIDES;
+  const setOverride = (b: AdminBooking) =>
+    setLocal((l) => ({ base: schedule, map: { ...(l.base === schedule ? l.map : {}), [b.id]: b } }));
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  const seen = useRef<Map<string, BookingStatus> | null>(null);
+  const freshTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // Kept after the dialog closes, so its text doesn't blank out while it animates away.
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -148,10 +175,51 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
     },
   });
 
+  const live = useLiveSchedule({ date: schedule.date, version: schedule.version, paused: Boolean(drag) || confirmOpen });
+
+  // A refresh brought in bookings nobody here made (online, or a colleague's): say so, and mark them.
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = new Map(schedule.bookings.map((b) => [b.id, b.status]));
+    if (!before) return;
+    const arrived = newlyConfirmed(before, schedule.bookings).filter((b) => b.date === schedule.date);
+    if (arrived.length === 0) return;
+    const [first] = arrived;
+    const single = arrived.length === 1;
+    toast({
+      title: !single ? `${arrived.length} new bookings` : first.source === "online" ? "New online booking" : "New booking",
+      description: single ? (
+        <>
+          {first.customer.name} · {formatTime(first.startMin)} with {first.staffName}
+          <button type="button" className="ml-2 font-medium text-accent underline-offset-2 hover:underline" onClick={() => setSelectedId(first.id)}>
+            View
+          </button>
+        </>
+      ) : (
+        arrived.map((b) => `${b.customer.name}, ${formatTime(b.startMin)}`).join(" · ")
+      ),
+      tone: "success",
+      duration: 8000,
+    });
+    const ids = new Set(arrived.map((b) => b.id));
+    setFresh((f) => new Set([...f, ...ids]));
+    // Not cleared by the next refresh, or the highlight would never go away.
+    const timer = setTimeout(() => {
+      freshTimers.current.delete(timer);
+      setFresh((f) => new Set([...f].filter((id) => !ids.has(id))));
+    }, FRESH_MS);
+    freshTimers.current.add(timer);
+  }, [schedule.bookings, schedule.date, toast]);
+
+  useEffect(() => {
+    const timers = freshTimers.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
   async function confirmMove(move: PendingMove) {
     try {
       const moved = await postMove(move.booking.id, { date: schedule.date, startMinutes: move.startMin, staffId: move.staffId });
-      setOverrides((o) => ({ ...o, [moved.id]: moved }));
+      setOverride(moved);
       toast(movedToast(moved));
       router.refresh();
     } catch (error) {
@@ -174,9 +242,12 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
   return (
     <>
       <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-muted">
-          {schedule.closureReason ? <span className="font-medium text-danger">Closed: {schedule.closureReason} · </span> : null}
-          {bookings.filter((b) => b.status !== "cancelled").length} bookings · {columns.length} artists
+        <p className="flex flex-wrap items-center gap-x-3 text-muted">
+          <LiveBadge status={live} />
+          <span>
+            {schedule.closureReason ? <span className="font-medium text-danger">Closed: {schedule.closureReason} · </span> : null}
+            {bookings.filter((b) => b.status !== "cancelled").length} bookings · {columns.length} artists
+          </span>
         </p>
         <div className="flex items-center gap-4">
           {legend.length > 1 && (
@@ -273,6 +344,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
                           "transition-[filter,box-shadow,opacity] hover:brightness-[0.97] focus-visible:ring-3 focus-visible:ring-accent/30 dark:hover:brightness-110",
                           movable && "select-none [-webkit-touch-callout:none] [@media(pointer:fine)]:cursor-grab",
                           drag?.booking.id === b.id && "opacity-35",
+                          fresh.has(b.id) && "ring-2 ring-(--tone-bar) ring-offset-1 ring-offset-surface",
                           blockTone(b),
                           STATUS_TREATMENT[b.status],
                         )}
@@ -280,6 +352,9 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
                         aria-label={`${formatTime(b.startMin)} ${b.customer.name}, ${services}, ${STATUS_LABEL[b.status]}`}
                       >
                         <span className="absolute top-1 bottom-1 left-1 w-[3px] rounded-full bg-(--tone-bar)" aria-hidden />
+                        {fresh.has(b.id) && (
+                          <span className="absolute top-1 right-1 rounded bg-(--tone-bar) px-1 text-[10px] leading-4 font-semibold text-white">New</span>
+                        )}
                         <span className="flex items-center gap-1 truncate text-[13px] leading-[18px] font-semibold">
                           {b.status === "completed" && <Check className="size-3.5 shrink-0" strokeWidth={2.5} aria-hidden />}
                           <span className="truncate">{b.customer.name}</span>
@@ -348,7 +423,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
         artists={artists}
         onClose={() => setSelectedId(null)}
         onUpdated={(b) => {
-          setOverrides((o) => ({ ...o, [b.id]: b }));
+          setOverride(b);
           router.refresh();
         }}
       />

@@ -156,13 +156,33 @@ export type DaySchedule = {
   bookings: AdminBooking[];
   /** Online payments captured today (by payment time), net of refunds. */
   collectedTodayPaise: number;
+  /** Fingerprint of what's on this day; the calendar polls it to update live (`getScheduleVersion`). */
+  version: string;
 };
+
+/**
+ * Changes whenever the day's calendar would: a booking added, moved, paid, marked or lapsed, a
+ * payment or refund anywhere (the "collected today" figure), or leave approved or withdrawn.
+ * Cheap enough to poll every few seconds from each open calendar.
+ */
+export async function getScheduleVersion(date: DateKey): Promise<string> {
+  const day = istDayRange(date);
+  const [{ version }] = await sql<{ version: string }[]>`
+    select md5(concat_ws('|',
+      (select string_agg(concat_ws(':', b.id, b.status, b.updated_at, b.status = 'pending' and b.hold_expires_at <= now()), ',' order by b.id)
+       from bookings b where b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired'),
+      (select concat_ws(':', count(*), max(updated_at)) from payments),
+      (select concat_ws(':', count(*), max(updated_at)) from refunds),
+      (select concat_ws(':', count(*), max(updated_at)) from staff_leave)
+    )) as version`;
+  return version;
+}
 
 export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
   const day = istDayRange(date);
   const weekday = weekdayOf(date);
 
-  const [hours, [closure], staff, shifts, leave, bookings, [collected], [settings], skills] = await Promise.all([
+  const [hours, [closure], staff, shifts, leave, bookings, [collected], [settings], skills, version] = await Promise.all([
     sql<{ opens_at: string; closes_at: string }[]>`select opens_at, closes_at from opening_hours where weekday = ${weekday}`,
     sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures where date = ${date}`,
     // Active staff, plus anyone inactive who still has a booking that day.
@@ -186,6 +206,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
       where status = 'captured' and updated_at >= ${day.start} and updated_at < ${day.end}`,
     sql<{ slot_interval_min: number }[]>`select slot_interval_min from settings`,
     sql<{ staff_id: string; service_id: string }[]>`select staff_id, service_id from staff_services`,
+    getScheduleVersion(date),
   ]);
 
   const clip = (at: Date, edge: "start" | "end") => {
@@ -209,6 +230,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
     })),
     bookings: bookings.map(toAdminBooking),
     collectedTodayPaise: collected.total,
+    version,
   };
 }
 
