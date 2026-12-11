@@ -6,12 +6,15 @@ with the database on **Supabase** (Mumbai). Nothing here changes the other apps 
 | Piece | Where |
 |---|---|
 | App | VPS, PM2 process `daybook`, port **3100** on 127.0.0.1 only |
+| Code | `~/daybook-releases/<time>-<commit>`, one folder per deploy; `~/daybook` links to the live one (see [Updating](#updating)) |
+| Server settings | `~/daybook-shared/.env.production.local`, linked into every release |
 | Web server / HTTPS | Existing Nginx + Let's Encrypt (certbot) |
 | Database | Supabase Postgres (Session pooler): one `DATABASE_URL`, the same on your laptop and the server |
 | Photos | VPS disk, `/home/ubuntu/daybook-data/uploads` |
 | Emails + reminders | Resend (SMTP), sent by a crontab job every minute |
 
-Secrets live only in `.env.local` (laptop) and `.env.production.local` (server). Both are gitignored.
+Secrets live only in `.env.local` (laptop) and `~/daybook-shared/.env.production.local` (server).
+Neither is in git.
 
 ---
 
@@ -54,14 +57,14 @@ Where `cembers.in` is managed: an **A record** `daybook` pointing to the VPS's I
 ## 4. Server
 
 ```bash
-cd ~ && git clone <your repo URL> daybook && cd daybook
-mkdir -p ~/daybook-data/uploads
-nano .env.production.local        # paste the settings below
-npm ci && npm run build
-pm2 start ecosystem.config.cjs && pm2 save
+cd ~ && git clone <your repo URL> daybook
+mkdir -p ~/daybook-data/uploads ~/daybook-shared
+nano ~/daybook-shared/.env.production.local   # paste the settings below
+chmod 600 ~/daybook-shared/.env.production.local
+bash ~/daybook/deploy/deploy.sh               # builds, checks and starts it under PM2
 ```
 
-`.env.production.local`:
+`~/daybook-shared/.env.production.local`:
 
 ```bash
 DATABASE_URL=<same as your laptop's DATABASE_URL>
@@ -82,7 +85,8 @@ NEXT_PUBLIC_DEMO_MODE=1
 ```
 
 - `SITE_URL` must be exactly the public address, or sign-in fails.
-- `NEXT_PUBLIC_*` values are baked in at build time: change one, rebuild.
+- Other settings take effect after `pm2 restart daybook`. `NEXT_PUBLIC_*` values are baked in at
+  build time: change one, then `FORCE=1 bash ~/daybook/deploy/deploy.sh` to rebuild.
 
 ## 5. Nginx + HTTPS
 
@@ -97,8 +101,8 @@ sudo certbot --nginx -d daybook.cembers.in       # HTTPS + http → https redire
 
 Dashboard → Webhooks → Add: URL `https://daybook.cembers.in/api/webhooks/razorpay`, events
 `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `refund.created`,
-`refund.processed`, `refund.failed`. Put its secret in `RAZORPAY_WEBHOOK_SECRET`, then
-`pm2 restart daybook`.
+`refund.processed`, `refund.failed`. Put its secret in `RAZORPAY_WEBHOOK_SECRET` (in
+`~/daybook-shared/.env.production.local`), then `pm2 restart daybook`.
 
 ## 7. Every-minute job (emails, reminders)
 
@@ -111,8 +115,35 @@ Dashboard → Webhooks → Add: URL `https://daybook.cembers.in/api/webhooks/raz
 ## Updating
 
 ```bash
-cd ~/daybook && git pull && npm ci && npm run build && pm2 restart daybook
+bash ~/daybook/deploy/deploy.sh             # deploy the latest main
+bash ~/daybook/deploy/deploy.sh rollback    # go back to the release before the live one
 ```
+
+Never build inside the live folder (`git pull && npm run build` in `~/daybook`): the build
+replaces `.next` under the running app, which then serves pages whose scripts fail to load. If the
+build fails or the restart never happens, the site stays blank until someone notices.
+
+What `deploy.sh` does instead:
+
+1. Clones `main` into a new folder in `~/daybook-releases/` and links the server settings into it.
+2. Runs `npm ci` and `npm run build` there. **The live site keeps running.** If the build fails,
+   the folder is deleted and nothing else changes.
+3. Starts the new build on port **3199** and loads `/`, `/book`, `/admin/login` and every script
+   and stylesheet the home page links. Any failure stops here, again without touching the site.
+4. Points `~/daybook` at the new folder and restarts PM2 (a second or two of downtime, as before).
+5. Checks the live app on 3100 the same way. If it doesn't pass, it switches back to the previous
+   release on its own and deletes the new one.
+6. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
+   and never deletes the live one or the one before it.
+
+Deploying the commit that's already live does nothing; `FORCE=1` rebuilds it anyway. Only one
+deploy runs at a time; if one was killed halfway, remove `~/daybook-releases/.deploying`.
+
+**First run on a server set up the old way** (`~/daybook` is a plain checkout): get the script
+with `cd ~/daybook && git pull` (this doesn't touch the running app), then run
+`bash ~/daybook/deploy/deploy.sh`. It moves the old checkout to
+`~/daybook-releases/00000000-000000-first`, links `~/daybook` to it, copies its
+`.env.production.local` to `~/daybook-shared/`, and then deploys as usual.
 
 New migrations: `npm run db:migrate` from your laptop (same `DATABASE_URL`).
 
@@ -126,4 +157,4 @@ New migrations: `npm run db:migrate` from your laptop (same `DATABASE_URL`).
 ## Later, for a real salon
 
 Use a separate database user for the app that can read and write rows but not change tables, plus
-nightly backups of the database and `~/daybook-data/uploads`.
+nightly backups of the database, `~/daybook-data/uploads` and `~/daybook-shared`.

@@ -66,6 +66,7 @@ npm run start          # run production build
 npm run lint           # eslint
 npm run typecheck      # next typegen && tsc --noEmit (route types like LayoutProps are generated)
 npm test               # vitest
+bash ~/daybook/deploy/deploy.sh [rollback]   # on the VPS only: build a release beside the live one, switch if it passes (DEPLOY.md)
 npm run db:migrate     # dbmate up (DATABASE_URL)
 npm run db:new -- name # dbmate new <name>
 npm run db:seed        # load db/seed.sql (wipes catalog/bookings, keeps logins; staff logins need re-linking; a non-local DB needs `-- --yes`)
