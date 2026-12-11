@@ -1,6 +1,8 @@
 "use client";
 
-import { Ban, Check, MessageCircle, Phone, RotateCcw, Undo2, UserX } from "lucide-react";
+import { Ban, CalendarClock, Check, ChevronRight, MessageCircle, Phone, RotateCcw, Undo2, UserX } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Code, StatusPill } from "@/components/ui/badge";
@@ -9,13 +11,14 @@ import { Dialog, DialogContent, Sheet, SheetContent } from "@/components/ui/dial
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
-import { availableActions, type AdminAction } from "@/lib/booking-status";
+import { availableActions, canMove, type AdminAction } from "@/lib/booking-status";
 import { formatINR } from "@/lib/money";
 import { formatIndianMobile, toE164 } from "@/lib/phone";
 import { formatDate, formatDuration, formatInstantTime, formatTime, toIst } from "@/lib/time";
 import type { AdminBooking, AdminRefund } from "@/server/admin/bookings";
 import { useShellUser } from "./admin-shell";
 import { SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from "./booking-ui";
+import { MoveBookingDialog, type MoveArtist } from "./move-booking-dialog";
 
 const ACTION_UI: Record<Exclude<AdminAction, "cancel">, { label: string; icon: typeof Check; variant: "primary" | "secondary" }> = {
   complete: { label: "Mark completed", icon: Check, variant: "primary" },
@@ -93,13 +96,18 @@ function RefundList({ refunds }: { refunds: AdminRefund[] }) {
   );
 }
 
-/** Side panel with a booking's details and the actions its status allows. */
+/**
+ * Side panel with a booking's details and the actions its status allows. `artists` (bookable
+ * artists with their services) turns on "Move".
+ */
 export function BookingSheet({
   booking,
+  artists,
   onClose,
   onUpdated,
 }: {
   booking: AdminBooking | null;
+  artists?: MoveArtist[];
   onClose: () => void;
   onUpdated: (booking: AdminBooking) => void;
 }) {
@@ -112,6 +120,9 @@ export function BookingSheet({
   const [refundOpen, setRefundOpen] = useState(false);
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  // Bumped on each open, so the dialog starts fresh (current date and artist) every time.
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveKey, setMoveKey] = useState(0);
 
   function refundToast(refund: { amountPaise: number; status: "creating" | "pending" }) {
     toast({
@@ -160,8 +171,11 @@ export function BookingSheet({
   }
 
   const actions = booking ? availableActions(booking.status) : [];
+  const movable = Boolean(booking && artists && canMove(booking.status));
   const dueAtStudio = booking ? Math.max(0, booking.totalPaise - booking.paidPaise) : 0;
   const phoneE164 = booking ? toE164(booking.customer.phone) : null;
+  const profileHref = booking ? `/admin/customers/${booking.customer.id}` : "";
+  const onProfile = usePathname() === profileHref;
 
   return (
     <>
@@ -190,8 +204,19 @@ export function BookingSheet({
               </section>
 
               <section className="card p-3">
-                <p className="font-medium">{booking.customer.name}</p>
-                <p className="text-muted tabular-nums">{formatIndianMobile(booking.customer.phone)}</p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{booking.customer.name}</p>
+                    <p className="text-muted tabular-nums">{formatIndianMobile(booking.customer.phone)}</p>
+                  </div>
+                  {!onProfile && (
+                    <Button asChild size="sm" variant="ghost" className="-mr-1 shrink-0">
+                      <Link href={profileHref}>
+                        Profile <ChevronRight />
+                      </Link>
+                    </Button>
+                  )}
+                </div>
                 {phoneE164 && (
                   <div className="mt-2 flex gap-1.5">
                     <Button asChild size="sm">
@@ -251,8 +276,20 @@ export function BookingSheet({
                 </section>
               )}
 
-              {(actions.length > 0 || (isOwner && booking.paidPaise > 0)) && (
+              {(actions.length > 0 || movable || (isOwner && booking.paidPaise > 0)) && (
                 <div className="flex flex-wrap gap-1.5 border-t border-line pt-4">
+                  {movable && (
+                    <Button
+                      size="md"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        setMoveKey((k) => k + 1);
+                        setMoveOpen(true);
+                      }}
+                    >
+                      <CalendarClock /> Move
+                    </Button>
+                  )}
                   {actions.map((action) => {
                     if (action === "cancel") {
                       return (
@@ -296,6 +333,17 @@ export function BookingSheet({
           </SheetContent>
         )}
       </Sheet>
+
+      {booking && artists && (
+        <MoveBookingDialog
+          key={`${booking.id}:${moveKey}`}
+          booking={booking}
+          artists={artists}
+          open={moveOpen}
+          onOpenChange={setMoveOpen}
+          onMoved={onUpdated}
+        />
+      )}
 
       <Dialog open={cancelOpen} onOpenChange={(open) => !busy && setCancelOpen(open)}>
         {booking && (

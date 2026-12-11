@@ -16,6 +16,7 @@ export type BookingStatus = "pending" | "confirmed" | "completed" | "no_show" | 
  *   expired   ──late payment, slot free──► confirmed  (server/payments.ts; slot taken → owner review)
  *   confirmed ──customer cancels─────────► cancelled  (server/manage-booking.ts; refund per policy)
  *   confirmed ──customer reschedules─────► confirmed  (same status, new time)
+ *   confirmed ──front desk moves─────────► confirmed  (server/admin/bookings.ts; new time or artist)
  *
  * A pending booking whose hold has passed counts as expired everywhere, even before it's
  * flipped. The database's no-overlap constraint covers pending, confirmed and completed.
@@ -45,6 +46,14 @@ export function nextStatus(current: BookingStatus, action: AdminAction): Booking
 /** Actions the admin UI should offer for a booking in `current` status. */
 export function availableActions(current: BookingStatus): AdminAction[] {
   return (Object.keys(TRANSITIONS) as AdminAction[]).filter((a) => nextStatus(current, a) !== null);
+}
+
+/**
+ * Only confirmed bookings move. A pending hold belongs to a customer mid-payment, and finished,
+ * cancelled or no-show bookings are records of what happened.
+ */
+export function canMove(current: BookingStatus): boolean {
+  return current === "confirmed";
 }
 
 /* ---------- Technicians (staff portal) ---------- */

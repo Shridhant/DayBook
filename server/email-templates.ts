@@ -147,7 +147,7 @@ export function ownerRefundFailedEmail(b: BookingSummary, amountPaise: number, r
   return { subject: `Action needed: refund failed for ${b.code}`, html, text };
 }
 
-/** To the customer: they moved their booking themselves. */
+/** To the customer: their booking moved (they moved it, or the front desk did). */
 export function customerRescheduledEmail(b: BookingSummary, salon: string, extra: { address: string; manageUrl: string }): EmailContent {
   const { html, text } = layout(
     salon,

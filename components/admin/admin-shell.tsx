@@ -17,6 +17,7 @@ import {
   PanelLeft,
   Plus,
   Scissors,
+  Search,
   Settings,
   Sun,
   Users,
@@ -37,6 +38,7 @@ import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { SIDEBAR_EVENT, SIDEBAR_KEY } from "@/lib/admin-theme";
 import { PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { CommandPaletteProvider, useCommandPalette, useSearchShortcut } from "./command-palette";
 import { NotificationBell, NotificationsProvider } from "./notification-bell";
 import { useSignOut } from "./sign-out-button";
 import { useAdminTheme } from "./theme";
@@ -209,6 +211,21 @@ function NavList({ role, onNavigate, rail = false }: { role: string; onNavigate?
   );
 }
 
+/** Opens the ⌘K palette; the shortcut shows beside the label when the sidebar is open. */
+function SearchRow({ collapsed }: { collapsed: boolean }) {
+  const palette = useCommandPalette();
+  const shortcut = useSearchShortcut();
+  return (
+    <RailTooltip label={`Search ${shortcut}`} collapsed={collapsed}>
+      <button type="button" onClick={palette?.open} className={cn(ROW, "text-ink/75 hover:bg-hover/60 hover:text-ink")} aria-label="Search" aria-keyshortcuts="Meta+K Control+K">
+        <Search aria-hidden className="size-4 shrink-0 text-muted" />
+        <span className={cn("min-w-0 flex-1 truncate text-left", FADE)}>Search</span>
+        <kbd className={cn("font-sans text-[11px] text-muted", FADE)}>{shortcut}</kbd>
+      </button>
+    </RailTooltip>
+  );
+}
+
 /** Notifications as the first row: label and count when open, a dot on the icon in the rail. */
 function NotificationsRow({ collapsed }: { collapsed: boolean }) {
   return (
@@ -318,7 +335,8 @@ function SidebarBody({
       <nav aria-label="Admin" className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto px-2 pt-1 pb-3">
         {/* The phone drawer has the bell in its top bar already. */}
         {rail && (
-          <div className="mb-3">
+          <div className="mb-3 space-y-0.5">
+            <SearchRow collapsed={collapsed} />
             <NotificationsRow collapsed={collapsed} />
           </div>
         )}
@@ -359,6 +377,7 @@ function SidebarTrigger() {
 export function AdminShell({ user, brand, children }: { user: ShellUser; brand: string; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const collapsed = useSidebarCollapsed();
+  const pages = NAV.filter((i) => !i.ownerOnly || user.role === "owner");
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -376,55 +395,67 @@ export function AdminShell({ user, brand, children }: { user: ShellUser; brand: 
       <SidebarContext value={{ collapsed }}>
         <TooltipProvider>
           <NotificationsProvider>
-            <div data-admin-shell className="min-h-dvh lg:flex">
-              <aside
-                data-rail
-                className={cn(
-                  "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-line bg-canvas lg:block",
-                  EXPANDED_W,
-                  `sidebar-collapsed:w-[60px] transition-[width] duration-300 ${DRAWER_EASE} motion-reduce:transition-none`,
-                )}
-              >
-                <div className={cn("h-full", EXPANDED_W)}>
-                  <SidebarBody user={user} brand={brand} rail />
-                </div>
-                {/* The edge itself toggles, like a hinge. Mouse only: keyboard users have the header button and ⌘B. */}
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                  title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                  onClick={toggleSidebar}
-                  className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-ink/25"
-                />
-              </aside>
+            <CommandPaletteProvider pages={pages}>
+              <div data-admin-shell className="min-h-dvh lg:flex">
+                <aside
+                  data-rail
+                  className={cn(
+                    "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-line bg-canvas lg:block",
+                    EXPANDED_W,
+                    `sidebar-collapsed:w-[60px] transition-[width] duration-300 ${DRAWER_EASE} motion-reduce:transition-none`,
+                  )}
+                >
+                  <div className={cn("h-full", EXPANDED_W)}>
+                    <SidebarBody user={user} brand={brand} rail />
+                  </div>
+                  {/* The edge itself toggles, like a hinge. Mouse only: keyboard users have the header button and ⌘B. */}
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    onClick={toggleSidebar}
+                    className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-ink/25"
+                  />
+                </aside>
 
-              <div className="flex min-w-0 flex-1 flex-col">
-                <DemoBanner admin />
-                <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
-                  <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-                    <SheetTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label="Open menu">
-                        <MenuIcon />
-                      </Button>
-                    </SheetTrigger>
-                    <SheetContent side="left" title="Menu" hideTitle className="bg-canvas">
-                      <div className="-mx-4 h-full">
-                        {/* Close the drawer only when a page link is chosen, not on theme/sign-out taps. */}
-                        <SidebarBody user={user} brand={brand} onNavigate={() => setMenuOpen(false)} />
-                      </div>
-                    </SheetContent>
-                  </Sheet>
-                  <span className="flex-1 text-[13px] font-semibold">{brand}</span>
-                  <NotificationBell />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <DemoBanner admin />
+                  <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
+                    <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+                      <SheetTrigger asChild>
+                        <Button variant="ghost" size="icon" aria-label="Open menu">
+                          <MenuIcon />
+                        </Button>
+                      </SheetTrigger>
+                      <SheetContent side="left" title="Menu" hideTitle className="bg-canvas">
+                        <div className="-mx-4 h-full">
+                          {/* Close the drawer only when a page link is chosen, not on theme/sign-out taps. */}
+                          <SidebarBody user={user} brand={brand} onNavigate={() => setMenuOpen(false)} />
+                        </div>
+                      </SheetContent>
+                    </Sheet>
+                    <span className="flex-1 text-[13px] font-semibold">{brand}</span>
+                    <MobileSearchButton />
+                    <NotificationBell />
+                  </div>
+                  <div className="min-w-0 flex-1">{children}</div>
                 </div>
-                <div className="min-w-0 flex-1">{children}</div>
               </div>
-            </div>
+            </CommandPaletteProvider>
           </NotificationsProvider>
         </TooltipProvider>
       </SidebarContext>
     </ShellUserContext>
+  );
+}
+
+function MobileSearchButton() {
+  const palette = useCommandPalette();
+  return (
+    <Button variant="ghost" size="icon" aria-label="Search" onClick={palette?.open}>
+      <Search />
+    </Button>
   );
 }
 

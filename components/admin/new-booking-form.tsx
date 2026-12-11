@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/calendar";
@@ -19,33 +19,33 @@ import { cn } from "@/lib/utils";
 import type { AdminBooking } from "@/server/admin/bookings";
 import type { Catalog } from "@/server/catalog";
 import { CalendarClock, Scissors, UserRound } from "lucide-react";
+import { CLOSED_TEXT } from "./booking-ui";
+import { useAdminSlots } from "./use-admin-slots";
 
-type Slot = { minutes: number; label: string; freeStaff: number };
-type SlotsState = { key: string; slots?: Slot[]; closedReason?: string | null; error?: string };
-
-const CLOSED_TEXT: Record<string, string> = {
-  past: "That date has passed.",
-  outside_window: "That date is too far ahead.",
-  closed: "The studio is closed that day.",
-  no_staff: "No artist does all of these services.",
-};
-
-export function NewBookingForm({ catalog, initialDate }: { catalog: Catalog; initialDate: string }) {
+/** `initialCustomer` pre-fills a returning customer (the profile's "Book again"). */
+export function NewBookingForm({
+  catalog,
+  initialDate,
+  initialCustomer,
+}: {
+  catalog: Catalog;
+  initialDate: string;
+  initialCustomer?: { name: string; phone: string };
+}) {
   const router = useRouter();
   const toast = useToast();
   const [serviceIds, setServiceIds] = useState<string[]>([]);
   const [staffId, setStaffId] = useState("");
   const [date, setDate] = useState(initialDate);
   const [slot, setSlot] = useState<number | null>(null);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [name, setName] = useState(initialCustomer?.name ?? "");
+  const [phone, setPhone] = useState(initialCustomer?.phone ?? "");
   const [source, setSource] = useState<"walk_in" | "phone">("walk_in");
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [slotsState, setSlotsState] = useState<SlotsState | null>(null);
 
   const chosen = serviceIds.flatMap((id) => catalog.services.find((s) => s.id === id) ?? []);
   const qualified = useMemo(
@@ -56,28 +56,9 @@ export function NewBookingForm({ catalog, initialDate }: { catalog: Catalog; ini
   const total = chosen.reduce((sum, s) => sum + s.pricePaise, 0);
   const duration = chosen.reduce((sum, s) => sum + s.durationMin, 0);
 
-  const slotsKey = serviceIds.length && isDateKey(date) ? JSON.stringify([date, serviceIds, effectiveStaff, refresh]) : null;
-  useEffect(() => {
-    if (!slotsKey) return;
-    const controller = new AbortController();
-    const params = new URLSearchParams({ date, services: serviceIds.join(",") });
-    if (effectiveStaff) params.set("staff", effectiveStaff);
-    fetch(`/api/admin/availability?${params}`, { signal: controller.signal })
-      .then(async (r) => {
-        const data = await r.json();
-        if (!r.ok) throw new Error(data?.message ?? "Couldn't load times.");
-        setSlotsState({ key: slotsKey, slots: data.slots, closedReason: data.closedReason });
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setSlotsState({ key: slotsKey, error: error instanceof Error ? error.message : "Couldn't load times." });
-      });
-    return () => controller.abort();
-    // date/serviceIds/effectiveStaff/refresh are all captured in slotsKey.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slotsKey]);
-
-  const loadingSlots = slotsKey !== null && slotsState?.key !== slotsKey;
-  const current = slotsState?.key === slotsKey ? slotsState : null;
+  const times = useAdminSlots(
+    serviceIds.length && isDateKey(date) ? { date, serviceIds, staffId: effectiveStaff || undefined, refresh } : null,
+  );
 
   function toggleService(id: string) {
     setServiceIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
@@ -188,23 +169,23 @@ export function NewBookingForm({ catalog, initialDate }: { catalog: Catalog; ini
           <div className="mt-4 min-h-24" aria-live="polite">
             {!serviceIds.length ? (
               <p className="text-muted">Choose services to see free times.</p>
-            ) : loadingSlots ? (
+            ) : times.loading ? (
               <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-8">
                 {Array.from({ length: 16 }, (_, i) => (
                   <Skeleton key={i} className="h-7" />
                 ))}
               </div>
-            ) : current?.error ? (
+            ) : times.error ? (
               <Alert size="app" tone="danger">
-                {current.error}
+                {times.error}
               </Alert>
-            ) : current?.closedReason ? (
-              <p className="text-muted">{CLOSED_TEXT[current.closedReason] ?? "Not available."}</p>
-            ) : !current?.slots?.length ? (
+            ) : times.closedReason ? (
+              <p className="text-muted">{CLOSED_TEXT[times.closedReason] ?? "Not available."}</p>
+            ) : !times.slots?.length ? (
               <p className="text-muted">No free times on {isDateKey(date) ? formatDate(date) : "this day"}.</p>
             ) : (
               <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-8" role="group" aria-label="Start time">
-                {current.slots.map((s) => (
+                {times.slots.map((s) => (
                   <Button
                     key={s.minutes}
                     size="sm"

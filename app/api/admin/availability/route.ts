@@ -3,7 +3,10 @@ import { formatTime, isDateKey } from "@/lib/time";
 import { requireApiUser } from "@/server/admin/auth";
 import { AvailabilityError, getAvailability } from "@/server/availability-query";
 
-/** GET /api/admin/availability?date&services[&staff] — like the public one, without the online lead time. */
+/**
+ * GET /api/admin/availability?date&services[&staff][&ignore] — like the public one, without the
+ * online lead time. `ignore` is a booking being moved, so its own time doesn't block the new one.
+ */
 
 const querySchema = z.object({
   date: z.string().refine(isDateKey, "Invalid date"),
@@ -12,6 +15,7 @@ const querySchema = z.object({
     .transform((v) => [...new Set(v.split(",").map((s) => s.trim()).filter(Boolean))])
     .pipe(z.array(z.uuid()).min(1).max(10)),
   staff: z.uuid().optional(),
+  ignore: z.uuid().optional(),
 });
 
 export async function GET(request: Request) {
@@ -26,6 +30,7 @@ export async function GET(request: Request) {
       date: parsed.data.date,
       serviceIds: parsed.data.services,
       staffId: parsed.data.staff,
+      ignoreBookingId: parsed.data.ignore,
       forAdmin: true,
     });
     return Response.json({

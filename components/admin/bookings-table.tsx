@@ -10,9 +10,11 @@ import { formatIndianMobile } from "@/lib/phone";
 import { formatDate, formatTime } from "@/lib/time";
 import type { AdminBooking } from "@/server/admin/bookings";
 import { BookingSheet } from "./booking-sheet";
+import type { MoveArtist } from "./move-booking-dialog";
 import { SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from "./booking-ui";
 
-export function BookingsTable({ rows }: { rows: AdminBooking[] }) {
+/** `hideCustomer`: every row is the same person (their profile page). */
+export function BookingsTable({ rows, artists, hideCustomer = false }: { rows: AdminBooking[]; artists: MoveArtist[]; hideCustomer?: boolean }) {
   const router = useRouter();
   const [selected, setSelected] = useState<AdminBooking | null>(null);
 
@@ -32,7 +34,7 @@ export function BookingsTable({ rows }: { rows: AdminBooking[] }) {
             <tr>
               <th className="th">Ref</th>
               <th className="th">When</th>
-              <th className="th">Customer</th>
+              {!hideCustomer && <th className="th">Customer</th>}
               <th className="th">Services</th>
               <th className="th">Artist</th>
               <th className="th text-right">Total</th>
@@ -54,10 +56,12 @@ export function BookingsTable({ rows }: { rows: AdminBooking[] }) {
                 <td className="td whitespace-nowrap tabular-nums">
                   {formatDate(b.date)}, {formatTime(b.startMin)}
                 </td>
-                <td className="td whitespace-nowrap">
-                  <span className="block font-medium">{b.customer.name}</span>
-                  <span className="block text-xs text-muted tabular-nums">{formatIndianMobile(b.customer.phone)}</span>
-                </td>
+                {!hideCustomer && (
+                  <td className="td whitespace-nowrap">
+                    <span className="block font-medium">{b.customer.name}</span>
+                    <span className="block text-xs text-muted tabular-nums">{formatIndianMobile(b.customer.phone)}</span>
+                  </td>
+                )}
                 <td className="td max-w-56 min-w-40">
                   <span className="block truncate">{b.items.map((i) => i.name).join(", ")}</span>
                   <span className="block text-xs text-muted">{SOURCE_LABEL[b.source]}</span>
@@ -76,6 +80,7 @@ export function BookingsTable({ rows }: { rows: AdminBooking[] }) {
       </div>
       <BookingSheet
         booking={selected}
+        artists={artists}
         onClose={() => setSelected(null)}
         onUpdated={(b) => {
           setSelected(b);

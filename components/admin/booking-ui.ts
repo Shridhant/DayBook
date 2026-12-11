@@ -20,3 +20,11 @@ export const STATUS_TONE: Record<BookingStatus, "neutral" | "accent" | "success"
 };
 
 export const SOURCE_LABEL = { online: "Online", walk_in: "Walk-in", phone: "Phone" } as const;
+
+/** Why a date has no times (availability `closedReason`). */
+export const CLOSED_TEXT: Record<string, string> = {
+  past: "That date has passed.",
+  outside_window: "That date is too far ahead.",
+  closed: "The studio is closed that day.",
+  no_staff: "No artist does all of these services.",
+};

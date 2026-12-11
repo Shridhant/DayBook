@@ -16,10 +16,12 @@ export const metadata: Metadata = { title: "Calendar" };
 
 export default async function CalendarPage({ searchParams }: PageProps<"/admin/today">) {
   await requirePageUser(); // defence in depth: the layout gate already checked
-  const { date: raw } = await searchParams;
+  const { date: raw, booking: rawBooking } = await searchParams;
   const today = istToday();
   const date = typeof raw === "string" && isDateKey(raw) ? raw : today;
   const schedule = await getDaySchedule(date);
+  // ?booking=<id> (from ⌘K search) opens that booking's panel, if it's on this day.
+  const openId = typeof rawBooking === "string" && schedule.bookings.some((b) => b.id === rawBooking) ? rawBooking : null;
 
   const live = schedule.bookings.filter((b) => b.status !== "cancelled");
   const onShift = schedule.staff.filter((s) => s.shifts.length > 0 && s.leave.length === 0).length;
@@ -54,7 +56,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
           )}
         </div>
         <WeekStrip date={date} today={today} basePath="/admin/today" />
-        <DayCalendar key={date} schedule={schedule} />
+        <DayCalendar key={`${date}:${openId ?? ""}`} schedule={schedule} initialSelectedId={openId} />
       </PageBody>
     </>
   );

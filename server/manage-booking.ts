@@ -195,13 +195,13 @@ export async function rescheduleByCustomer(
 
   try {
     await sql.begin(async (tx) => {
-      const [updated] = await tx<{ reschedule_count: number }[]>`
+      const [updated] = await tx<{ calendar_sequence: number }[]>`
         update bookings set starts_at = ${slot.startsAt}, ends_at = ${endsAt}, staff_id = ${staffId},
-                            reschedule_count = reschedule_count + 1
+                            reschedule_count = reschedule_count + 1, calendar_sequence = calendar_sequence + 1
         where id = ${booking.id} and status = 'confirmed' and starts_at = ${new Date(booking.startsAt)}
-        returning reschedule_count`;
+        returning calendar_sequence`;
       if (!updated) throw new ManageError("changed", "This booking just changed. Refresh the page to see it.");
-      await onBookingRescheduled(tx, booking.id, { startsAt: new Date(booking.startsAt), staffName: booking.staff.name }, updated.reschedule_count);
+      await onBookingRescheduled(tx, booking.id, { startsAt: new Date(booking.startsAt), staffName: booking.staff.name }, updated.calendar_sequence);
     });
   } catch (error) {
     // The exclusion constraint: someone booked that time a moment ago.

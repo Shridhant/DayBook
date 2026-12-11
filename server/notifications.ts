@@ -214,19 +214,31 @@ export async function onRefundFailed(db: Db, refundId: string, reason: string): 
   }
 }
 
-/** The customer moved their booking with the manage link: tell the front desk, send a new invite. */
-export async function onBookingRescheduled(db: Db, bookingId: string, previous: { startsAt: Date; staffName: string }, sequence: number): Promise<void> {
+/**
+ * A booking moved: the customer sends a new calendar invite either way. When the customer moved it
+ * (manage link), the front desk is told too; when the front desk moved it, they already know.
+ * `sequence` is the booking's `calendar_sequence` after the move.
+ */
+export async function onBookingRescheduled(
+  db: Db,
+  bookingId: string,
+  previous: { startsAt: Date; staffName: string },
+  sequence: number,
+  movedBy: "customer" | "front_desk" = "customer",
+): Promise<void> {
   const b = await loadSummary(db, bookingId);
   if (!b) return;
-  const fmt = (d: Date) => `${formatDate(toIst(d).date)} ${formatInstantTime(d)}`;
-  const artist = previous.staffName === b.staffName ? `with ${b.staffName}` : `now with ${b.staffName} (was ${previous.staffName})`;
-  await addNotification(db, {
-    type: "booking_rescheduled",
-    title: `Moved: ${b.customerName}`,
-    body: `${b.code}: ${fmt(previous.startsAt)} → ${fmt(b.startsAt)}, ${artist}`,
-    bookingId: b.id,
-    dedupeKey: `booking_rescheduled:${b.id}:${sequence}`,
-  });
+  if (movedBy === "customer") {
+    const fmt = (d: Date) => `${formatDate(toIst(d).date)} ${formatInstantTime(d)}`;
+    const artist = previous.staffName === b.staffName ? `with ${b.staffName}` : `now with ${b.staffName} (was ${previous.staffName})`;
+    await addNotification(db, {
+      type: "booking_rescheduled",
+      title: `Moved: ${b.customerName}`,
+      body: `${b.code}: ${fmt(previous.startsAt)} → ${fmt(b.startsAt)}, ${artist}`,
+      bookingId: b.id,
+      dedupeKey: `booking_rescheduled:${b.id}:${sequence}`,
+    });
+  }
   if (b.customerEmail) {
     await queueEmail(db, {
       to: b.customerEmail,

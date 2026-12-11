@@ -63,6 +63,7 @@ export function DialogContent({
   size = "md",
   surface = "app",
   hideTitle = false,
+  bare = false,
   className,
 }: {
   /** Always required for screen readers; use `hideTitle` to hide it visually. */
@@ -73,6 +74,8 @@ export function DialogContent({
   size?: keyof typeof dialogSizes;
   surface?: "app" | "public";
   hideTitle?: boolean;
+  /** The children own the whole panel (command palette): no visible header, close button or padding. */
+  bare?: boolean;
   className?: string;
 }) {
   const open = useContext(OpenContext);
@@ -94,7 +97,7 @@ export function DialogContent({
                 )}
                 {...m}
               >
-                <header className={cn("relative px-5 pt-4 pb-1 pr-12", hideTitle && "sr-only")}>
+                <header className={cn("relative px-5 pt-4 pb-1 pr-12", (hideTitle || bare) && "sr-only")}>
                   <RDialog.Title className={cn("font-semibold", pub ? "text-[18px] tracking-[-0.01em]" : "text-[15px]")}>
                     {title}
                   </RDialog.Title>
@@ -106,14 +109,20 @@ export function DialogContent({
                     <RDialog.Description className="sr-only">{title}</RDialog.Description>
                   )}
                 </header>
-                <RDialog.Close asChild>
-                  <Button variant="ghost" size={pub ? "pub-icon" : "icon"} className="absolute top-2.5 right-2.5" aria-label="Close">
-                    <X />
-                  </Button>
-                </RDialog.Close>
-                <div className={cn("thin-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4", pub && "text-[16px]")}>
-                  {children}
-                </div>
+                {bare ? (
+                  <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+                ) : (
+                  <>
+                    <RDialog.Close asChild>
+                      <Button variant="ghost" size={pub ? "pub-icon" : "icon"} className="absolute top-2.5 right-2.5" aria-label="Close">
+                        <X />
+                      </Button>
+                    </RDialog.Close>
+                    <div className={cn("thin-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4", pub && "text-[16px]")}>
+                      {children}
+                    </div>
+                  </>
+                )}
                 {footer && <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
               </motion.div>
             </RDialog.Content>

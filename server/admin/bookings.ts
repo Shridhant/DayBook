@@ -1,12 +1,12 @@
 import "server-only";
 import { sql } from "@/lib/db";
-import { istDayRange, istToday, timeToMinutes, toIst, weekdayOf, type DateKey } from "@/lib/time";
+import { fromIst, istDayRange, istToday, timeToMinutes, toIst, weekdayOf, type DateKey } from "@/lib/time";
 import type { BookingStatus } from "../availability";
-import { getAvailability } from "../availability-query";
-import { insertBooking, loadServicesInOrder } from "../booking-insert";
-import { nextStatus, type AdminAction } from "@/lib/booking-status";
+import { AvailabilityError, getAvailability } from "../availability-query";
+import { insertBooking, isPgError, loadServicesInOrder } from "../booking-insert";
+import { canMove, nextStatus, type AdminAction } from "@/lib/booking-status";
 import { totalPrice } from "@/lib/pricing";
-import { onBookingCancelled } from "../notifications";
+import { onBookingCancelled, onBookingRescheduled } from "../notifications";
 
 /**
  * Admin booking operations: day schedule, bookings list, status actions, walk-in/phone bookings.
@@ -37,8 +37,10 @@ export type AdminBooking = {
   endMin: number;
   staffId: string;
   staffName: string;
-  customer: { name: string; phone: string };
-  items: { name: string; pricePaise: number; durationMin: number }[];
+  /** `email` is the one typed for this booking (online only); its emails go there. */
+  customer: { id: string; name: string; phone: string; email: string | null };
+  /** `serviceId` is null only if the service has since been deleted. */
+  items: { serviceId: string | null; name: string; pricePaise: number; durationMin: number }[];
   /** Category of the first service, for colour-coding; `tone` is its position among categories. */
   category: { name: string; tone: number } | null;
   totalPaise: number;
@@ -62,8 +64,10 @@ type BookingRow = {
   ends_at: Date;
   staff_id: string;
   staff_name: string;
+  customer_id: string;
   customer_name: string;
   customer_phone: string;
+  customer_email: string | null;
   total_paise: number;
   amount_due_now_paise: number;
   paid_paise: number;
@@ -78,12 +82,12 @@ type BookingRow = {
 
 const bookingColumns = sql`
   b.id, b.code, b.status, b.source, b.starts_at, b.ends_at, b.staff_id, st.name as staff_name,
-  c.name as customer_name, c.phone as customer_phone, b.total_paise, b.amount_due_now_paise,
+  b.customer_id, c.name as customer_name, c.phone as customer_phone, b.customer_email, b.total_paise, b.amount_due_now_paise,
   b.notes, b.cancel_reason, b.hold_expires_at,
   coalesce((select sum(p.amount_paise - p.refunded_paise) from payments p
             where p.booking_id = b.id and p.status = 'captured'), 0)::int as paid_paise,
   coalesce((select bool_or(p.needs_review) from payments p where p.booking_id = b.id), false) as needs_review,
-  (select json_agg(json_build_object('name', i.name_snapshot, 'pricePaise', i.price_snapshot_paise,
+  (select json_agg(json_build_object('serviceId', i.service_id, 'name', i.name_snapshot, 'pricePaise', i.price_snapshot_paise,
                                      'durationMin', i.duration_snapshot_min) order by i.position)
    from booking_items i where i.booking_id = b.id) as items,
   (select json_build_object('name', sc.name,
@@ -114,7 +118,7 @@ function toAdminBooking(r: BookingRow): AdminBooking {
     endMin: end.date === start.date ? end.minutes : 1440,
     staffId: r.staff_id,
     staffName: r.staff_name,
-    customer: { name: r.customer_name, phone: r.customer_phone },
+    customer: { id: r.customer_id, name: r.customer_name, phone: r.customer_phone, email: r.customer_email },
     items: r.items ?? [],
     category: r.category,
     totalPaise: r.total_paise,
@@ -133,15 +137,21 @@ function toAdminBooking(r: BookingRow): AdminBooking {
 export type ScheduleStaff = {
   id: string;
   name: string;
+  /** False for a former artist shown only because they still have a booking that day. */
+  active: boolean;
   shifts: { start: number; end: number }[];
   /** Approved leave clipped to the day, IST minutes. */
   leave: { start: number; end: number }[];
+  /** Services this artist can do (for dragging bookings between artists). */
+  serviceIds: string[];
 };
 
 export type DaySchedule = {
   date: DateKey;
   opening: { start: number; end: number } | null;
   closureReason: string | null;
+  /** Bookings start on this grid (settings.slot_interval_min). */
+  slotIntervalMin: number;
   staff: ScheduleStaff[];
   bookings: AdminBooking[];
   /** Online payments captured today (by payment time), net of refunds. */
@@ -152,12 +162,12 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
   const day = istDayRange(date);
   const weekday = weekdayOf(date);
 
-  const [hours, [closure], staff, shifts, leave, bookings, [collected]] = await Promise.all([
+  const [hours, [closure], staff, shifts, leave, bookings, [collected], [settings], skills] = await Promise.all([
     sql<{ opens_at: string; closes_at: string }[]>`select opens_at, closes_at from opening_hours where weekday = ${weekday}`,
     sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures where date = ${date}`,
     // Active staff, plus anyone inactive who still has a booking that day.
-    sql<{ id: string; name: string }[]>`
-      select id, name from staff st
+    sql<{ id: string; name: string; active: boolean }[]>`
+      select id, name, active from staff st
       where st.active or exists (select 1 from bookings b where b.staff_id = st.id
                                  and b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired')
       order by sort_order, name`,
@@ -174,6 +184,8 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
     sql<{ total: number }[]>`
       select coalesce(sum(amount_paise - refunded_paise), 0)::int as total from payments
       where status = 'captured' and updated_at >= ${day.start} and updated_at < ${day.end}`,
+    sql<{ slot_interval_min: number }[]>`select slot_interval_min from settings`,
+    sql<{ staff_id: string; service_id: string }[]>`select staff_id, service_id from staff_services`,
   ]);
 
   const clip = (at: Date, edge: "start" | "end") => {
@@ -186,11 +198,14 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
     date,
     opening: hours[0] ? { start: timeToMinutes(hours[0].opens_at), end: timeToMinutes(hours[0].closes_at) } : null,
     closureReason: closure?.reason ?? null,
+    slotIntervalMin: settings.slot_interval_min,
     staff: staff.map((s) => ({
       id: s.id,
       name: s.name,
+      active: s.active,
       shifts: shifts.filter((sh) => sh.staff_id === s.id).map((sh) => ({ start: timeToMinutes(sh.starts_at), end: timeToMinutes(sh.ends_at) })),
       leave: leave.filter((l) => l.staff_id === s.id).map((l) => ({ start: clip(l.starts_at, "start"), end: clip(l.ends_at, "end") })),
+      serviceIds: skills.filter((k) => k.staff_id === s.id).map((k) => k.service_id),
     })),
     bookings: bookings.map(toAdminBooking),
     collectedTodayPaise: collected.total,
@@ -252,6 +267,16 @@ export async function listBookings(filters: BookingFilters): Promise<{ rows: Adm
   return { rows: rows.map(toAdminBooking), total };
 }
 
+/** Everything a customer has booked (not lapsed holds), latest first, for their profile. */
+export async function listCustomerBookings(customerId: string): Promise<AdminBooking[]> {
+  const rows = await sql<BookingRow[]>`
+    select ${bookingColumns}
+    from bookings b join staff st on st.id = b.staff_id join customers c on c.id = b.customer_id
+    where b.customer_id = ${customerId} and ${liveBookings}
+    order by b.starts_at desc, b.id`;
+  return rows.map(toAdminBooking);
+}
+
 export async function getAdminBooking(id: string): Promise<AdminBooking | null> {
   const [row] = await sql<BookingRow[]>`
     select ${bookingColumns}
@@ -299,6 +324,94 @@ export async function applyBookingAction(params: {
   });
 
   const booking = await getAdminBooking(params.bookingId);
+  if (!booking) throw new AdminBookingError("not_found", "Booking not found.");
+  return booking;
+}
+
+/* ---------- Moving a booking ---------- */
+
+export type MoveTarget = { date: DateKey; startMinutes: number; staffId: string };
+
+/**
+ * The front desk moves a confirmed booking to another time, day or artist (dragging it on the
+ * calendar, or "Move" in the booking panel). Same rules as a new front-desk booking: a real slot,
+ * an artist who is on shift, can do every service and is free. The booking keeps its services,
+ * prices and durations. Doesn't count towards the customer's own reschedules; does send them the
+ * new time with an updated calendar invite.
+ */
+export async function moveBookingByAdmin(bookingId: string, target: MoveTarget, now = new Date()): Promise<AdminBooking> {
+  const [current] = await sql<
+    { status: BookingStatus; starts_at: Date; staff_id: string; staff_name: string; service_ids: string[]; duration_min: number }[]
+  >`
+    select b.status, b.starts_at, b.staff_id, st.name as staff_name,
+           array(select distinct i.service_id from booking_items i where i.booking_id = b.id) as service_ids,
+           (select coalesce(sum(i.duration_snapshot_min), 0) from booking_items i where i.booking_id = b.id)::int as duration_min
+    from bookings b join staff st on st.id = b.staff_id
+    where b.id = ${bookingId}`;
+  if (!current) throw new AdminBookingError("not_found", "Booking not found.");
+  if (!canMove(current.status)) throw new AdminBookingError("not_allowed", "Only confirmed bookings can be moved.");
+
+  const startsAt = fromIst(target.date, target.startMinutes);
+  if (startsAt.getTime() === current.starts_at.getTime() && target.staffId === current.staff_id) {
+    return requireAdminBooking(bookingId);
+  }
+
+  let availability;
+  try {
+    availability = await getAvailability({
+      date: target.date,
+      serviceIds: current.service_ids,
+      staffId: target.staffId,
+      ignoreBookingId: bookingId,
+      forAdmin: true,
+      now,
+    });
+  } catch (error) {
+    if (error instanceof AvailabilityError && error.code === "unknown_service") {
+      throw new AdminBookingError("not_allowed", "A service on this booking is no longer offered, so it can't be moved.");
+    }
+    throw error;
+  }
+  const slot = availability.slots.find((s) => s.minutes === target.startMinutes && s.staffIds.includes(target.staffId));
+  if (!slot) {
+    throw new AdminBookingError(
+      "slot_unavailable",
+      availability.closedReason ? "The salon is closed that day." : "That time isn't free for this artist. Pick another.",
+    );
+  }
+
+  // The booking keeps its own durations (snapshots), whatever the service takes today.
+  const endsAt = new Date(slot.startsAt.getTime() + current.duration_min * 60_000);
+  try {
+    await sql.begin(async (tx) => {
+      // Lapsed holds still count for the no-overlap constraint until they're flipped.
+      await tx`update bookings set status = 'expired' where status = 'pending' and hold_expires_at <= now()`;
+      const [updated] = await tx<{ calendar_sequence: number }[]>`
+        update bookings set starts_at = ${slot.startsAt}, ends_at = ${endsAt}, staff_id = ${target.staffId},
+                            calendar_sequence = calendar_sequence + 1
+        where id = ${bookingId} and status = 'confirmed'
+          and starts_at = ${current.starts_at} and staff_id = ${current.staff_id}
+        returning calendar_sequence`;
+      if (!updated) throw new AdminBookingError("conflict", "This booking just changed. Refresh and try again.");
+      await onBookingRescheduled(
+        tx,
+        bookingId,
+        { startsAt: current.starts_at, staffName: current.staff_name },
+        updated.calendar_sequence,
+        "front_desk",
+      );
+    });
+  } catch (error) {
+    // The database's no-overlap constraint: someone took that time a moment ago.
+    if (isPgError(error, "23P01")) throw new AdminBookingError("slot_taken", "Someone just booked that time. Pick another.");
+    throw error;
+  }
+
+  return requireAdminBooking(bookingId);
+}
+
+async function requireAdminBooking(id: string): Promise<AdminBooking> {
+  const booking = await getAdminBooking(id);
   if (!booking) throw new AdminBookingError("not_found", "Booking not found.");
   return booking;
 }

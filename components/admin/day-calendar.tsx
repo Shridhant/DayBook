@@ -2,15 +2,21 @@
 
 import { CalendarOff, Check } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { useToast } from "@/components/ui/toast";
 import { Checkbox } from "@/components/ui/toggle";
-import { formatTime, istToday, toIst } from "@/lib/time";
+import { canMove } from "@/lib/booking-status";
+import { dropProblem, snapToInterval } from "@/lib/calendar-move";
+import { formatDate, formatTime, istToday, toIst } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
 import { cn } from "@/lib/utils";
 import type { AdminBooking, DaySchedule } from "@/server/admin/bookings";
 import { BookingSheet } from "./booking-sheet";
 import { STATUS_LABEL } from "./booking-ui";
+import { movedToast, postMove } from "./move-booking-dialog";
+import { useBookingDrag, type DragTarget } from "./use-booking-drag";
 
 const PX_PER_MIN = 1.6; // 30 min = 48px: room for time + name + service at 13px
 const COLUMN_MIN_WIDTH = 168;
@@ -48,16 +54,36 @@ function useNowMinutes(date: string) {
   return ist.date === date && date === istToday(now) ? ist.minutes : null;
 }
 
-export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
-  const router = useRouter();
-  const [showCancelled, setShowCancelled] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [overrides, setOverrides] = useState<Record<string, AdminBooking>>({});
-  const nowMin = useNowMinutes(schedule.date);
+/** Minutes a booking really lasts (its end is clipped to midnight on the calendar). */
+function durationOf(b: AdminBooking) {
+  return Math.round((Date.parse(b.endsAt) - Date.parse(b.startsAt)) / 60_000);
+}
 
-  const bookings = useMemo(
-    () => schedule.bookings.map((b) => overrides[b.id] ?? b).filter((b) => showCancelled || b.status !== "cancelled"),
-    [schedule.bookings, overrides, showCancelled],
+type PendingMove = { booking: AdminBooking; staffId: string; startMin: number };
+
+/** `initialSelectedId` opens that booking's panel straight away (a ⌘K search result links here). */
+export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: DaySchedule; initialSelectedId?: string | null }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [overrides, setOverrides] = useState<Record<string, AdminBooking>>({});
+  // Kept after the dialog closes, so its text doesn't blank out while it animates away.
+  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const nowMin = useNowMinutes(schedule.date);
+  const scroller = useRef<HTMLDivElement>(null);
+  const columnEls = useRef(new Map<string, HTMLDivElement>());
+
+  // Moved bookings may have left this day (or arrived from it): `date` keeps only today's.
+  const allBookings = useMemo(
+    () => schedule.bookings.map((b) => overrides[b.id] ?? b).filter((b) => b.date === schedule.date),
+    [schedule.bookings, schedule.date, overrides],
+  );
+  const bookings = useMemo(() => allBookings.filter((b) => showCancelled || b.status !== "cancelled"), [allBookings, showCancelled]);
+  const artists = useMemo(
+    () => schedule.staff.filter((s) => s.active).map(({ id, name, serviceIds }) => ({ id, name, serviceIds })),
+    [schedule.staff],
   );
   const selected = selectedId ? (overrides[selectedId] ?? schedule.bookings.find((b) => b.id === selectedId) ?? null) : null;
 
@@ -79,6 +105,59 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
   }, [schedule.bookings]);
 
   const columns = schedule.staff.filter((s) => s.shifts.length > 0 || bookings.some((b) => b.staffId === s.id));
+
+  const { drag, onPointerDown, wasJustDragged } = useBookingDrag({
+    canDrag: (b) => canMove(b.status),
+    scroller,
+    columnAt: (x) => {
+      for (const [id, el] of columnEls.current) {
+        const r = el.getBoundingClientRect();
+        if (x >= r.left && x < r.right) return id;
+      }
+      return null;
+    },
+    target: (b, staffId, topY): DragTarget => {
+      const column = schedule.staff.find((s) => s.id === staffId);
+      const el = columnEls.current.get(staffId);
+      if (!range || !column || !el) return { staffId: b.staffId, startMin: b.startMin, problem: null };
+      const duration = durationOf(b);
+      const raw = range.start + (topY - el.getBoundingClientRect().top) / PX_PER_MIN;
+      const startMin = Math.min(Math.max(snapToInterval(raw, schedule.slotIntervalMin), range.start), range.end - duration);
+      // Checked here at drop time, so "now" is the browser's clock, never the server render's.
+      const today = istToday();
+      const earliestMin = schedule.date < today ? Infinity : schedule.date === today ? toIst(new Date()).minutes : 0;
+      const problem = dropProblem({
+        booking: { id: b.id, durationMin: duration, items: b.items },
+        column,
+        startMin,
+        opening: schedule.opening,
+        closed: schedule.closureReason !== null,
+        earliestMin,
+        others: allBookings.map((o) => ({ ...o, customerName: o.customer.name })),
+        now: new Date(),
+      });
+      return { staffId, startMin, problem };
+    },
+    onDrop: (b, t) => {
+      if (t.staffId === b.staffId && t.startMin === b.startMin) return;
+      if (t.problem) toast({ title: "Can't move there", description: t.problem, tone: "error" });
+      else {
+        setPendingMove({ booking: b, staffId: t.staffId, startMin: t.startMin });
+        setConfirmOpen(true);
+      }
+    },
+  });
+
+  async function confirmMove(move: PendingMove) {
+    try {
+      const moved = await postMove(move.booking.id, { date: schedule.date, startMinutes: move.startMin, staffId: move.staffId });
+      setOverrides((o) => ({ ...o, [moved.id]: moved }));
+      toast(movedToast(moved));
+      router.refresh();
+    } catch (error) {
+      toast({ title: "Couldn't move the booking", description: error instanceof Error ? error.message : undefined, tone: "error" });
+    }
+  }
 
   if (!range || columns.length === 0) {
     return (
@@ -116,7 +195,12 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
         </div>
       </div>
 
-      <div className="card thin-scroll max-h-[calc(100dvh-200px)] min-h-[420px] overflow-auto" role="region" aria-label="Day calendar">
+      <div
+        ref={scroller}
+        className={cn("card thin-scroll max-h-[calc(100dvh-200px)] min-h-[420px] overflow-auto", drag && "select-none")}
+        role="region"
+        aria-label="Day calendar"
+      >
         <div className="relative flex" style={{ minWidth: 56 + columns.length * COLUMN_MIN_WIDTH }}>
           {/* Time gutter (sticky left) */}
           <div className="sticky left-0 z-20 w-14 shrink-0 bg-surface">
@@ -150,7 +234,14 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
                     </p>
                   </div>
                 </div>
-                <div className="relative border-l border-line bg-canvas" style={{ height }}>
+                <div
+                  ref={(el) => {
+                    if (el) columnEls.current.set(staff.id, el);
+                    else columnEls.current.delete(staff.id);
+                  }}
+                  className="relative border-l border-line bg-canvas"
+                  style={{ height }}
+                >
                   {/* Working time is plain; off-shift time is greyed. */}
                   {staff.shifts.map((s, i) => (
                     <div key={i} className="absolute inset-x-0 bg-surface" style={{ top: y(s.start), height: (s.end - s.start) * PX_PER_MIN }} />
@@ -170,14 +261,18 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
                   {staffBookings.map((b) => {
                     const blockHeight = Math.max((b.endMin - b.startMin) * PX_PER_MIN - 3, 22);
                     const services = b.items.map((i) => i.name).join(", ");
+                    const movable = canMove(b.status);
                     return (
                       <button
                         key={b.id}
                         type="button"
-                        onClick={() => setSelectedId(b.id)}
+                        onPointerDown={(e) => onPointerDown(b, e)}
+                        onClick={() => !wasJustDragged() && setSelectedId(b.id)}
                         className={cn(
                           "absolute inset-x-1 overflow-hidden rounded-lg bg-(--tone-bg) py-1 pr-2 pl-3.5 text-left text-(--tone-fg) outline-none",
-                          "transition-[filter,box-shadow] hover:brightness-[0.97] focus-visible:ring-3 focus-visible:ring-accent/30 dark:hover:brightness-110",
+                          "transition-[filter,box-shadow,opacity] hover:brightness-[0.97] focus-visible:ring-3 focus-visible:ring-accent/30 dark:hover:brightness-110",
+                          movable && "select-none [-webkit-touch-callout:none] [@media(pointer:fine)]:cursor-grab",
+                          drag?.booking.id === b.id && "opacity-35",
                           blockTone(b),
                           STATUS_TREATMENT[b.status],
                         )}
@@ -198,6 +293,22 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
                       </button>
                     );
                   })}
+                  {drag?.staffId === staff.id && (
+                    <div
+                      aria-hidden
+                      className={cn(
+                        "pointer-events-none absolute inset-x-1 z-20 overflow-hidden rounded-lg border-2 px-2 py-1 shadow-(--shadow-layer)",
+                        drag.problem ? "border-danger bg-surface text-danger" : "border-(--tone-bar) bg-(--tone-bg) text-(--tone-fg)",
+                        blockTone(drag.booking),
+                      )}
+                      style={{ top: y(drag.startMin) + 1.5, height: Math.max(durationOf(drag.booking) * PX_PER_MIN - 3, 22) }}
+                    >
+                      <span className="block text-[13px] leading-[18px] font-semibold tabular-nums">
+                        {shortTime(drag.startMin)} – {shortTime(drag.startMin + durationOf(drag.booking))}
+                      </span>
+                      <span className="block truncate text-[12px] leading-4">{drag.problem ?? drag.booking.customer.name}</span>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -212,8 +323,29 @@ export function DayCalendar({ schedule }: { schedule: DaySchedule }) {
         </div>
       </div>
 
+      {/* Announces the drag for screen readers; keyboard users move bookings from the panel. */}
+      <p className="sr-only" aria-live="assertive">
+        {drag ? `${shortTime(drag.startMin)} with ${schedule.staff.find((s) => s.id === drag.staffId)?.name ?? ""}. ${drag.problem ?? ""}` : ""}
+      </p>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={pendingMove ? `Move ${pendingMove.booking.customer.name}?` : ""}
+        description={
+          pendingMove
+            ? `${formatDate(schedule.date)}: ${formatTime(pendingMove.booking.startMin)} with ${pendingMove.booking.staffName} → ${formatTime(pendingMove.startMin)} with ${
+                schedule.staff.find((s) => s.id === pendingMove.staffId)?.name ?? ""
+              }. ${pendingMove.booking.customer.email ? "They'll get the new time by email." : "No email on this booking: let them know."}`
+            : undefined
+        }
+        confirmLabel="Move booking"
+        onConfirm={() => (pendingMove ? confirmMove(pendingMove) : undefined)}
+      />
+
       <BookingSheet
         booking={selected}
+        artists={artists}
         onClose={() => setSelectedId(null)}
         onUpdated={(b) => {
           setOverrides((o) => ({ ...o, [b.id]: b }));

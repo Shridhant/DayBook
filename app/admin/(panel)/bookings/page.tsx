@@ -11,6 +11,7 @@ import type { BookingStatus } from "@/lib/booking-status";
 import { isDateKey } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { BOOKING_SORTS, listBookings, PAGE_SIZE, type BookingFilters, type BookingSort } from "@/server/admin/bookings";
+import { getCatalog } from "@/server/catalog";
 
 export const metadata: Metadata = { title: "Bookings" };
 
@@ -41,7 +42,8 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
     to: isDateKey(one(sp.to)) ? one(sp.to) : undefined,
     page: Math.max(1, Number(one(sp.page)) || 1),
   };
-  const { rows, total } = await listBookings(filters);
+  const [{ rows, total }, catalog] = await Promise.all([listBookings(filters), getCatalog()]);
+  const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const pageHref = (page: number) => {
     const params = new URLSearchParams(Object.entries({ ...filters, page: String(page) }).filter(([, v]) => v !== undefined) as [string, string][]);
@@ -85,7 +87,7 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
           </div>
         </form>
 
-        <BookingsTable rows={rows} />
+        <BookingsTable rows={rows} artists={artists} />
 
         {pages > 1 && (
           <nav aria-label="Pages" className="mt-4 flex items-center justify-between text-muted">

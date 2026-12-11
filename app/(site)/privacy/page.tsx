@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      updated="16 November 2026"
+      updated="11 December 2026"
       intro={<p>{name} runs this website. This policy explains what we collect when you book, why, and what you can ask us to do with it.</p>}
     >
       <h2>What we collect</h2>
@@ -19,6 +19,10 @@ export default function PrivacyPage() {
         <li>
           <strong>When you book:</strong> your name, mobile number, email (optional), any notes you add, and your appointment details
           (services, artist, date and time).
+        </li>
+        <li>
+          <strong>From your visits:</strong> your booking history with us, and short notes our team may keep to look after you next time
+          (for example, the shapes or shades you like). Only our studio team sees them; you can ask to see or delete them.
         </li>
         <li>
           <strong>When you pay:</strong> Razorpay handles the payment. We receive only what we need to match it to your booking: the payment
