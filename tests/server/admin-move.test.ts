@@ -106,9 +106,9 @@ describe("moveBookingByAdmin", () => {
   });
 
   it("only moves confirmed bookings", async () => {
-    const [booking] = await testSql<{ id: string }[]>`
-      select id from bookings where customer_id = (select id from customers where phone = ${PHONES[3]})`;
-    await applyBookingAction({ bookingId: booking.id, action: "complete" });
+    const [booking] = await testSql<{ id: string; starts_at: Date }[]>`
+      select id, starts_at from bookings where customer_id = (select id from customers where phone = ${PHONES[3]})`;
+    await applyBookingAction({ bookingId: booking.id, action: "complete" }, new Date(booking.starts_at.getTime() + 60_000));
     await expect(moveBookingByAdmin(booking.id, at("18:00"))).rejects.toMatchObject({ code: "not_allowed" });
   });
 });

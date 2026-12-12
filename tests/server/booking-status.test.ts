@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BookingStatus } from "@/server/availability";
-import { availableActions, nextStatus, STAFF_EDIT_DAYS, staffActions } from "@/lib/booking-status";
+import { availableActions, nextStatus, STAFF_EDIT_DAYS, staffActions, tooEarly } from "@/lib/booking-status";
 
 const ALL: BookingStatus[] = ["pending", "confirmed", "completed", "no_show", "cancelled", "expired"];
 
@@ -26,15 +26,31 @@ describe("booking status transitions", () => {
     expect(nextStatus("pending", "no_show")).toBeNull();
   });
 
+  // 16:00 IST on 11 Dec; "past" started an hour ago.
+  const NOW = new Date("2026-12-11T10:30:00Z");
+  const PAST = new Date("2026-12-11T09:30:00Z");
+
   it("lists the actions the UI should offer", () => {
-    expect(availableActions("confirmed")).toEqual(["complete", "no_show", "cancel"]);
-    expect(availableActions("pending")).toEqual(["cancel"]);
-    expect(availableActions("completed")).toEqual(["reopen"]);
-    expect(availableActions("cancelled")).toEqual([]);
+    expect(availableActions("confirmed", PAST, NOW)).toEqual(["complete", "no_show", "cancel"]);
+    expect(availableActions("pending", PAST, NOW)).toEqual(["cancel"]);
+    expect(availableActions("completed", PAST, NOW)).toEqual(["reopen"]);
+    expect(availableActions("cancelled", PAST, NOW)).toEqual([]);
+  });
+
+  it("follows the clock: no-show once started, done from the appointment's own day (IST)", () => {
+    const laterToday = new Date("2026-12-11T13:00:00Z"); // 18:30 IST
+    const earlyTomorrow = new Date("2026-12-11T18:45:00Z"); // 00:15 IST on the 12th
+    expect(availableActions("confirmed", laterToday, NOW)).toEqual(["complete", "cancel"]);
+    expect(availableActions("confirmed", earlyTomorrow, NOW)).toEqual(["cancel"]);
+    expect(tooEarly("no_show", laterToday, NOW)).toMatch(/started/);
+    expect(tooEarly("complete", earlyTomorrow, NOW)).toMatch(/day of the appointment/);
+    // Undoing and cancelling never wait.
+    expect(tooEarly("reopen", earlyTomorrow, NOW)).toBeNull();
+    expect(tooEarly("cancel", earlyTomorrow, NOW)).toBeNull();
   });
 
   it("only ever moves to a real status", () => {
-    for (const status of ALL) for (const action of availableActions(status)) expect(ALL).toContain(nextStatus(status, action));
+    for (const status of ALL) for (const action of availableActions(status, PAST, NOW)) expect(ALL).toContain(nextStatus(status, action));
   });
 });
 

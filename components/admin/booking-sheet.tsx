@@ -170,7 +170,10 @@ export function BookingSheet({
     }
   }
 
-  const actions = booking ? availableActions(booking.status) : [];
+  // The sheet only renders after a click (client-side), so reading the clock here is safe.
+  const now = new Date();
+  const actions = booking ? availableActions(booking.status, new Date(booking.startsAt), now) : [];
+  const noShowLater = booking?.status === "confirmed" && new Date(booking.startsAt) > now;
   const movable = Boolean(booking && artists && canMove(booking.status));
   const dueAtStudio = booking ? Math.max(0, booking.totalPaise - booking.paidPaise) : 0;
   const phoneE164 = booking ? toE164(booking.customer.phone) : null;
@@ -313,6 +316,11 @@ export function BookingSheet({
                       </Button>
                     );
                   })}
+                  {noShowLater && (
+                    <p className="w-full text-[12px] text-muted">
+                      {actions.includes("complete") ? "No-show can be marked once it starts." : "You can mark it done on the day, and no-show once it starts."}
+                    </p>
+                  )}
                   {isOwner && booking.paidPaise > 0 && (
                     <Button
                       size="md"

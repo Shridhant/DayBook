@@ -73,7 +73,11 @@ describe("createAdminBooking", () => {
 describe("applyBookingAction", () => {
   it("moves through complete → reopen → cancel and records the reason", async () => {
     const booking = await walkIn("18:00", PHONES[3]);
-    expect((await applyBookingAction({ bookingId: booking.id, action: "complete" })).status).toBe("completed");
+    // Not yet: the appointment is days away.
+    await expect(applyBookingAction({ bookingId: booking.id, action: "complete" })).rejects.toMatchObject({ code: "not_allowed" });
+    await expect(applyBookingAction({ bookingId: booking.id, action: "no_show" })).rejects.toMatchObject({ code: "not_allowed" });
+    const afterStart = new Date(Date.parse(booking.startsAt) + 60_000);
+    expect((await applyBookingAction({ bookingId: booking.id, action: "complete" }, afterStart)).status).toBe("completed");
     expect((await applyBookingAction({ bookingId: booking.id, action: "reopen" })).status).toBe("confirmed");
     const cancelled = await applyBookingAction({ bookingId: booking.id, action: "cancel", reason: " Customer called " });
     expect(cancelled).toMatchObject({ status: "cancelled", cancelReason: "Customer called" });

@@ -1,3 +1,5 @@
+import { toIst } from "./time";
+
 /** Booking statuses, as stored in bookings.status. */
 export type BookingStatus = "pending" | "confirmed" | "completed" | "no_show" | "cancelled" | "expired";
 
@@ -27,6 +29,9 @@ export type BookingStatus = "pending" | "confirmed" | "completed" | "no_show" | 
  *   confirmed ──complete─► completed ──reopen─► confirmed
  *   confirmed ──no_show──► no_show   ──reopen─► confirmed
  *   confirmed ──cancel───► cancelled            (final: the slot may be rebooked)
+ *
+ * And they follow the clock (`tooEarly`): no-show only once the appointment has started, done
+ * from the morning of its day (customers turn up early), never for a future day.
  */
 
 export type AdminAction = "complete" | "no_show" | "cancel" | "reopen";
@@ -43,9 +48,16 @@ export function nextStatus(current: BookingStatus, action: AdminAction): Booking
   return TRANSITIONS[action][current] ?? null;
 }
 
-/** Actions the admin UI should offer for a booking in `current` status. */
-export function availableActions(current: BookingStatus): AdminAction[] {
-  return (Object.keys(TRANSITIONS) as AdminAction[]).filter((a) => nextStatus(current, a) !== null);
+/** Why `action` can't happen yet for an appointment starting at `startsAt`, or null if it can. */
+export function tooEarly(action: AdminAction, startsAt: Date, now: Date): string | null {
+  if (action === "no_show" && startsAt > now) return "You can mark a no-show once the appointment has started.";
+  if (action === "complete" && toIst(startsAt).date > toIst(now).date) return "You can mark it done on the day of the appointment.";
+  return null;
+}
+
+/** Actions the admin UI should offer for a booking in `current` status, starting at `startsAt`. */
+export function availableActions(current: BookingStatus, startsAt: Date, now: Date): AdminAction[] {
+  return (Object.keys(TRANSITIONS) as AdminAction[]).filter((a) => nextStatus(current, a) !== null && !tooEarly(a, startsAt, now));
 }
 
 /**

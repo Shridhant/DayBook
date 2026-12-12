@@ -4,7 +4,7 @@ import { fromIst, istDayRange, istToday, timeToMinutes, toIst, weekdayOf, type D
 import type { BookingStatus } from "../availability";
 import { AvailabilityError, getAvailability } from "../availability-query";
 import { insertBooking, isPgError, loadServicesInOrder } from "../booking-insert";
-import { canMove, nextStatus, type AdminAction } from "@/lib/booking-status";
+import { canMove, nextStatus, tooEarly, type AdminAction } from "@/lib/booking-status";
 import { totalPrice } from "@/lib/pricing";
 import { onBookingCancelled, onBookingRescheduled } from "../notifications";
 
@@ -324,12 +324,14 @@ export async function applyBookingAction(params: {
   reason?: string;
   /** Who did it, for the in-app notification. */
   actorName?: string;
-}): Promise<AdminBooking> {
-  const [current] = await sql<{ status: BookingStatus }[]>`select status from bookings where id = ${params.bookingId}`;
+}, now = new Date()): Promise<AdminBooking> {
+  const [current] = await sql<{ status: BookingStatus; starts_at: Date }[]>`select status, starts_at from bookings where id = ${params.bookingId}`;
   if (!current) throw new AdminBookingError("not_found", "Booking not found.");
 
   const next = nextStatus(current.status, params.action);
   if (!next) throw new AdminBookingError("not_allowed", `A ${current.status.replace("_", "-")} booking can't be changed that way.`);
+  const early = tooEarly(params.action, current.starts_at, now);
+  if (early) throw new AdminBookingError("not_allowed", early);
 
   // Conditional on the status we read, so two people acting at once can't both win.
   await sql.begin(async (tx) => {
