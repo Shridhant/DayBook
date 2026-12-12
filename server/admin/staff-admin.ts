@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "@/lib/db";
-import { minutesToTime, timeToMinutes, toIst } from "@/lib/time";
+import type { BookingStatus } from "@/lib/booking-status";
+import { addDays, istDayRange, istToday, minutesToTime, timeToMinutes, toIst, type DateKey } from "@/lib/time";
 import { deleteUpload } from "../uploads";
 import { AdminError, notFound, refreshPublic, slugify } from "./http";
 import { leaveRange, outsideShifts, validateShifts, type LeaveInput, type ShiftInput } from "./rules";
@@ -36,7 +37,14 @@ export type StaffDetail = {
   shifts: { weekday: number; start: string; end: string }[];
   leave: { id: string; startsAt: string; endsAt: string; reason: string | null }[];
   upcomingBookings: number;
+  /** Today and the next 6 days (IST): what's booked, for the "Next 7 days" strip. */
+  week: { date: DateKey; bookings: number; bookedMinutes: number }[];
+  /** The next few bookings that haven't finished yet. */
+  nextBookings: { id: string; code: string; status: BookingStatus; date: DateKey; startMin: number; endMin: number; customer: string; services: string }[];
 };
+
+const WEEK_DAYS = 7;
+const NEXT_BOOKINGS = 5;
 
 export async function listStaffAdmin(): Promise<StaffListItem[]> {
   const rows = await sql<
@@ -59,11 +67,15 @@ export async function listStaffAdmin(): Promise<StaffListItem[]> {
   }));
 }
 
-export async function getStaffDetail(id: string): Promise<StaffDetail | null> {
+export async function getStaffDetail(id: string, now = new Date()): Promise<StaffDetail | null> {
   const [staff] = await sql<{ id: string; name: string; bio: string | null; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number }[]>`
     select id, name, bio, specialties, photo_path, active, show_on_website, sort_order from staff where id = ${id}`;
   if (!staff) return null;
-  const [skills, shifts, leave, [{ upcoming }]] = await Promise.all([
+  const today = istToday(now);
+  const days = Array.from({ length: WEEK_DAYS }, (_, i) => addDays(today, i));
+  const from = istDayRange(today).start;
+  const to = istDayRange(days[WEEK_DAYS - 1]).end;
+  const [skills, shifts, leave, [{ upcoming }], weekRows, next] = await Promise.all([
     sql<{ service_id: string }[]>`select service_id from staff_services where staff_id = ${id}`,
     sql<{ weekday: number; starts_at: string; ends_at: string }[]>`
       select weekday, starts_at, ends_at from staff_shifts where staff_id = ${id} order by weekday, starts_at`,
@@ -73,7 +85,25 @@ export async function getStaffDetail(id: string): Promise<StaffDetail | null> {
     sql<{ upcoming: number }[]>`
       select count(*)::int as upcoming from bookings
       where staff_id = ${id} and status in ('pending', 'confirmed') and starts_at > now()`,
+    // Lapsed holds and cancellations don't take up time.
+    sql<{ starts_at: Date; minutes: number }[]>`
+      select starts_at, (extract(epoch from ends_at - starts_at) / 60)::int as minutes from bookings
+      where staff_id = ${id} and starts_at >= ${from} and starts_at < ${to}
+        and (status in ('confirmed', 'completed', 'no_show') or (status = 'pending' and hold_expires_at > now()))`,
+    sql<{ id: string; code: string; status: BookingStatus; starts_at: Date; ends_at: Date; customer: string; services: string | null }[]>`
+      select b.id, b.code, b.status, b.starts_at, b.ends_at, c.name as customer,
+             (select string_agg(i.name_snapshot, ', ' order by i.position) from booking_items i where i.booking_id = b.id) as services
+      from bookings b join customers c on c.id = b.customer_id
+      where b.staff_id = ${id} and b.ends_at > ${now}
+        and (b.status = 'confirmed' or (b.status = 'pending' and b.hold_expires_at > now()))
+      order by b.starts_at limit ${NEXT_BOOKINGS}`,
   ]);
+  const byDay = new Map<DateKey, { bookings: number; bookedMinutes: number }>();
+  for (const r of weekRows) {
+    const day = toIst(r.starts_at).date;
+    const d = byDay.get(day) ?? { bookings: 0, bookedMinutes: 0 };
+    byDay.set(day, { bookings: d.bookings + 1, bookedMinutes: d.bookedMinutes + r.minutes });
+  }
   return {
     id: staff.id,
     name: staff.name,
@@ -91,6 +121,21 @@ export async function getStaffDetail(id: string): Promise<StaffDetail | null> {
     })),
     leave: leave.map((l) => ({ id: l.id, startsAt: l.starts_at.toISOString(), endsAt: l.ends_at.toISOString(), reason: l.reason })),
     upcomingBookings: upcoming,
+    week: days.map((date) => ({ date, ...(byDay.get(date) ?? { bookings: 0, bookedMinutes: 0 }) })),
+    nextBookings: next.map((b) => {
+      const start = toIst(b.starts_at);
+      const end = toIst(b.ends_at);
+      return {
+        id: b.id,
+        code: b.code,
+        status: b.status,
+        date: start.date,
+        startMin: start.minutes,
+        endMin: end.date === start.date ? end.minutes : 1440,
+        customer: b.customer,
+        services: b.services ?? "",
+      };
+    }),
   };
 }
 

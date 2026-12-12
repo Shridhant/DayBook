@@ -288,22 +288,29 @@ export function ClashDialog({
           <Alert size="app" tone="warning">
             These bookings stay as they are. Contact the customers to move them.
           </Alert>
-          <ul className="divide-y divide-line rounded-lg border border-line">
-            {clashes.map((c) => {
-              const start = new Date(c.startsAt);
-              return (
-                <li key={c.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <span className="font-medium">{c.customer}</span>
-                  <span className="text-muted tabular-nums">
-                    {formatDate(toIst(start).date)}, {formatInstantTime(start)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          <ClashList clashes={clashes} />
         </DialogContent>
       )}
     </Dialog>
+  );
+}
+
+/** The bookings a change would strand, for a warning inside a form or dialog. */
+export function ClashList({ clashes }: { clashes: Clash[] }) {
+  return (
+    <ul className="thin-scroll max-h-56 divide-y divide-line overflow-y-auto rounded-lg border border-line">
+      {clashes.map((c) => {
+        const start = new Date(c.startsAt);
+        return (
+          <li key={c.id} className="flex items-center justify-between gap-3 px-3 py-2">
+            <span className="truncate font-medium">{c.customer}</span>
+            <span className="shrink-0 text-muted tabular-nums">
+              {formatDate(toIst(start).date)}, {formatInstantTime(start)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
