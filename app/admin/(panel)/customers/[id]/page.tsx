@@ -1,11 +1,26 @@
-import { CalendarCheck, CalendarClock, IndianRupee, MessageCircle, Phone, StickyNote, UserRound, UserX } from "lucide-react";
+import {
+  CalendarCheck,
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  IndianRupee,
+  Mail,
+  MessageCircle,
+  Phone,
+  StickyNote,
+  UserRound,
+  UserX,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { PageBody, PageHeader } from "@/components/admin/admin-shell";
-import { BookingsTable } from "@/components/admin/bookings-table";
+import { BookingCards } from "@/components/admin/bookings-table";
 import { CustomerNotes } from "@/components/admin/customer-notes";
+import { Alert } from "@/components/ui/alert";
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Section, Stat } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
@@ -26,117 +41,181 @@ export default async function CustomerPage({ params }: PageProps<"/admin/custome
   const [customer, catalog] = await Promise.all([getCustomerProfile(id), getCatalog()]);
   if (!customer) notFound();
 
-  const now = new Date();
-  const today = istToday(now);
-  const dateLabel = (date: DateKey) => formatDate(date, { year: date.slice(0, 4) !== today.slice(0, 4) });
+  const today = istToday();
+  const thisYear = today.slice(0, 4);
+  const dateLabel = (date: DateKey) => formatDate(date, { year: !date.startsWith(thisYear) });
   const { stats } = customer;
   const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
-  const upcoming = customer.bookings
-    .filter((b) => (b.status === "confirmed" || b.status === "pending") && new Date(b.startsAt) > now)
-    .reverse(); // loaded latest first; soonest first reads better here
-  const upcomingIds = new Set(upcoming.map((b) => b.id));
-  const history = customer.bookings.filter((b) => !upcomingIds.has(b.id));
   const booked = stats.visits + stats.noShows;
+  const pastCount = customer.totalBookings - customer.upcoming.length;
   const phoneE164 = toE164(customer.phone);
+  const historyHref = `/admin/customers/${customer.id}/history`;
 
   return (
     <>
-      <PageHeader
-        title={customer.name}
-        description={`${formatIndianMobile(customer.phone)} · customer since ${dateLabel(customer.since)}`}
-        actions={
-          <>
-            {phoneE164 && (
-              <>
-                <Button asChild>
-                  <a href={`tel:${phoneE164}`}>
-                    <Phone /> Call
-                  </a>
-                </Button>
-                <Button asChild>
-                  <a href={`https://wa.me/${phoneE164.slice(1)}`} target="_blank" rel="noopener noreferrer">
-                    <MessageCircle /> WhatsApp
-                  </a>
-                </Button>
-              </>
-            )}
-            <Button asChild variant="primary">
-              <Link href={`/admin/bookings/new?customer=${customer.id}`}>Book again</Link>
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Customer" description={customer.name} />
       <PageBody>
-        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat
-            icon={CalendarCheck}
-            label="Visits"
-            value={stats.visits}
-            hint={stats.lastVisit ? `Last on ${dateLabel(stats.lastVisit)}` : "No visits marked done yet"}
-          />
-          <Stat icon={IndianRupee} label="Spent" value={formatINR(stats.spentPaise)} hint="Service value of visits marked done" />
-          <Stat
-            icon={UserX}
-            label="No-shows"
-            value={stats.noShows}
-            hint={stats.noShows ? `Of ${plural(booked, "booked visit")}` : stats.cancelled ? plural(stats.cancelled, "cancellation") : "Always turned up"}
-          />
-          <Stat
-            icon={CalendarClock}
-            label="Next booking"
-            value={stats.next ? <span className="text-lg">{dateLabel(stats.next.date)}</span> : "None"}
-            hint={stats.next ? `${formatTime(stats.next.startMin)} with ${stats.next.staffName}` : "Nothing coming up"}
-          />
-        </div>
+        <div className="mx-auto max-w-6xl">
+          <Link href="/admin/customers" className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink">
+            <ChevronLeft className="size-3.5" aria-hidden />
+            Customers
+          </Link>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <div className="min-w-0">
-            <Section icon={StickyNote} title="Notes">
-              <CustomerNotes customerId={customer.id} initial={customer.notes ?? ""} maxLength={CUSTOMER_NOTES_MAX} />
-            </Section>
-            <Section icon={UserRound} title="Usually">
-              <dl className="space-y-3 text-[13px]">
-                <div>
-                  <dt className="text-muted">Favourite artist</dt>
-                  <dd className="font-medium">
-                    {stats.favouriteArtist ? `${stats.favouriteArtist.name} · ${plural(stats.favouriteArtist.visits, "visit")}` : "Not yet known"}
-                  </dd>
+          <section className="card mt-3 p-5">
+            <div className="flex flex-col gap-5 md:flex-row md:items-center">
+              <div className="flex min-w-0 flex-1 items-center gap-4">
+                <Avatar name={customer.name} size="lg" className="ring-4 ring-hover" />
+                <div className="min-w-0">
+                  <h2 className="truncate text-xl font-semibold tracking-tight">{customer.name}</h2>
+                  <dl className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
+                    <div className="flex items-center gap-1.5">
+                      <dt>
+                        <Phone className="size-3.5 text-muted" aria-label="Phone" />
+                      </dt>
+                      <dd className="font-medium tabular-nums">{formatIndianMobile(customer.phone)}</dd>
+                    </div>
+                    {customer.email && (
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <dt>
+                          <Mail className="size-3.5 text-muted" aria-label="Email" />
+                        </dt>
+                        <dd className="truncate font-medium">{customer.email}</dd>
+                      </div>
+                    )}
+                    <div className="flex gap-1.5">
+                      <dt className="text-muted">Customer since</dt>
+                      <dd className="font-medium">{dateLabel(customer.since)}</dd>
+                    </div>
+                  </dl>
                 </div>
-                <div>
-                  <dt className="text-muted">Usual services</dt>
-                  <dd className="font-medium">
-                    {stats.usualServices.length ? stats.usualServices.map((s) => `${s.name} ×${s.count}`).join(", ") : "Not yet known"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted">First visit</dt>
-                  <dd className="font-medium">{stats.firstVisit ? dateLabel(stats.firstVisit) : "Not yet"}</dd>
-                </div>
-                {customer.email && (
-                  <div>
-                    <dt className="text-muted">Email</dt>
-                    <dd className="truncate font-medium">{customer.email}</dd>
-                  </div>
+              </div>
+              <div className="flex flex-wrap gap-2 md:justify-end">
+                {phoneE164 && (
+                  <>
+                    <Button asChild size="md">
+                      <a href={`tel:${phoneE164}`}>
+                        <Phone /> Call
+                      </a>
+                    </Button>
+                    <Button asChild size="md">
+                      <a href={`https://wa.me/${phoneE164.slice(1)}`} target="_blank" rel="noopener noreferrer">
+                        <MessageCircle /> WhatsApp
+                      </a>
+                    </Button>
+                  </>
                 )}
-              </dl>
-            </Section>
+                <Button asChild size="md" variant="primary">
+                  <Link href={`/admin/bookings/new?customer=${customer.id}`}>Book again</Link>
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat
+              icon={CalendarCheck}
+              label="Visits"
+              value={stats.visits}
+              hint={stats.lastVisit ? `Last on ${dateLabel(stats.lastVisit)}` : "No visits marked done yet"}
+            />
+            <Stat
+              icon={IndianRupee}
+              label="Spent"
+              value={formatINR(stats.spentPaise)}
+              hint={stats.visits ? `About ${formatINR(Math.round(stats.spentPaise / stats.visits))} a visit` : "Service value of visits marked done"}
+            />
+            <Stat
+              icon={UserX}
+              label="No-shows"
+              value={stats.noShows}
+              hint={
+                stats.noShows
+                  ? `Of ${plural(booked, "booked visit")}`
+                  : stats.cancelled
+                    ? plural(stats.cancelled, "cancellation")
+                    : booked
+                      ? "Always turned up"
+                      : "Nothing to go on yet"
+              }
+            />
+            <Stat
+              icon={CalendarClock}
+              label="Next booking"
+              value={stats.next ? <span className="text-lg">{stats.next.date === today ? "Today" : dateLabel(stats.next.date)}</span> : "None"}
+              hint={stats.next ? `${formatTime(stats.next.startMin)} with ${stats.next.staffName}` : "Nothing coming up"}
+            />
           </div>
 
-          <div className="min-w-0 space-y-5">
-            {upcoming.length > 0 && (
-              <section>
-                <h2 className="mb-2 text-[13px] font-semibold">Coming up</h2>
-                <BookingsTable rows={upcoming} artists={artists} hideCustomer />
-              </section>
-            )}
-            <section>
-              <h2 className="mb-2 text-[13px] font-semibold">History</h2>
-              {history.length ? (
-                <BookingsTable rows={history} artists={artists} hideCustomer />
-              ) : (
-                <p className="card p-4 text-[13px] text-muted">No past bookings yet.</p>
+          <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="min-w-0 space-y-4">
+              {customer.refundDue.length > 0 && (
+                <Alert size="app" tone="warning" title={`Refund due on ${plural(customer.refundDue.length, "booking")}`}>
+                  <p>Money was paid online and is owed back. Open the booking to refund it.</p>
+                  <BookingCards rows={customer.refundDue} artists={artists} thisYear={thisYear} className="mt-2 -mb-1 text-ink" />
+                </Alert>
               )}
-            </section>
+
+              <Section
+                icon={CalendarClock}
+                title="Coming up"
+                description={customer.upcoming.length ? plural(customer.upcoming.length, "booking") : undefined}
+                className="mb-0"
+              >
+                {customer.upcoming.length ? (
+                  <BookingCards rows={customer.upcoming} artists={artists} thisYear={thisYear} />
+                ) : (
+                  <p className="text-[13px] text-muted">Nothing booked.</p>
+                )}
+              </Section>
+
+              <Section
+                icon={History}
+                title="History"
+                description={pastCount > customer.recent.length ? `Latest ${customer.recent.length} of ${pastCount}` : undefined}
+                actions={
+                  customer.totalBookings > 0 && (
+                    <Button asChild size="sm" variant="ghost" className="-mr-1.5">
+                      <Link href={historyHref}>
+                        All {plural(customer.totalBookings, "booking")} <ChevronRight />
+                      </Link>
+                    </Button>
+                  )
+                }
+                className="mb-0"
+              >
+                {customer.recent.length ? (
+                  <BookingCards rows={customer.recent} artists={artists} thisYear={thisYear} />
+                ) : (
+                  <p className="text-[13px] text-muted">No past bookings yet.</p>
+                )}
+              </Section>
+            </div>
+
+            <div className="min-w-0 space-y-4">
+              <Section icon={StickyNote} title="Notes" className="mb-0">
+                <CustomerNotes customerId={customer.id} initial={customer.notes ?? ""} maxLength={CUSTOMER_NOTES_MAX} />
+              </Section>
+              <Section icon={UserRound} title="Usually" className="mb-0">
+                <dl className="space-y-3 text-[13px]">
+                  <div>
+                    <dt className="text-muted">Favourite artist</dt>
+                    <dd className="font-medium">
+                      {stats.favouriteArtist ? `${stats.favouriteArtist.name} · ${plural(stats.favouriteArtist.visits, "visit")}` : "Not yet known"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">Usual services</dt>
+                    <dd className="font-medium">
+                      {stats.usualServices.length ? stats.usualServices.map((s) => `${s.name} ×${s.count}`).join(", ") : "Not yet known"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">First visit</dt>
+                    <dd className="font-medium">{stats.firstVisit ? dateLabel(stats.firstVisit) : "Not yet"}</dd>
+                  </div>
+                </dl>
+              </Section>
+            </div>
           </div>
         </div>
       </PageBody>

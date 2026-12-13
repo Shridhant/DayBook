@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageBody, PageHeader } from "@/components/admin/admin-shell";
 import { BookingsTable } from "@/components/admin/bookings-table";
+import { Pager, toQuery } from "@/components/admin/pager";
 import { DateField } from "@/components/ui/calendar";
 import { STATUS_LABEL } from "@/components/admin/booking-ui";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ const SORT_LABEL: Record<BookingSort, string> = {
   upcoming: "Upcoming first",
   newest: "Newest booked",
   latest: "All, latest date",
+  oldest: "All, earliest date",
 };
 
 function one(value: string | string[] | undefined) {
@@ -44,11 +46,7 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
   };
   const [{ rows, total }, catalog] = await Promise.all([listBookings(filters), getCatalog()]);
   const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const pageHref = (page: number) => {
-    const params = new URLSearchParams(Object.entries({ ...filters, page: String(page) }).filter(([, v]) => v !== undefined) as [string, string][]);
-    return `/admin/bookings?${params}`;
-  };
+  const pageHref = (page: number) => `/admin/bookings${toQuery({ ...filters, page })}`;
 
   return (
     <>
@@ -89,25 +87,7 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
 
         <BookingsTable rows={rows} artists={artists} />
 
-        {pages > 1 && (
-          <nav aria-label="Pages" className="mt-4 flex items-center justify-between text-muted">
-            <span className="tabular-nums">
-              Page {filters.page} of {pages}
-            </span>
-            <div className="flex gap-1.5">
-              {(filters.page ?? 1) > 1 && (
-                <Button asChild size="sm">
-                  <Link href={pageHref((filters.page ?? 1) - 1)}>Previous</Link>
-                </Button>
-              )}
-              {(filters.page ?? 1) < pages && (
-                <Button asChild size="sm">
-                  <Link href={pageHref((filters.page ?? 1) + 1)}>Next</Link>
-                </Button>
-              )}
-            </div>
-          </nav>
-        )}
+        <Pager page={filters.page ?? 1} pageSize={PAGE_SIZE} total={total} href={pageHref} />
       </PageBody>
     </>
   );

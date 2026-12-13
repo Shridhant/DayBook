@@ -237,7 +237,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
 /* ---------- Bookings list ---------- */
 
 /** upcoming: from today, soonest first · newest: most recently made first · latest: by date, latest first. */
-export const BOOKING_SORTS = ["upcoming", "newest", "latest"] as const;
+export const BOOKING_SORTS = ["upcoming", "newest", "latest", "oldest"] as const;
 export type BookingSort = (typeof BOOKING_SORTS)[number];
 
 export type BookingFilters = {
@@ -246,12 +246,16 @@ export type BookingFilters = {
   status?: BookingStatus | "active";
   from?: DateKey;
   to?: DateKey;
+  /** One customer's bookings (their history page). */
+  customerId?: string;
+  staffId?: string;
   page?: number;
 };
 
 export const PAGE_SIZE = 25;
 
-export async function listBookings(filters: BookingFilters): Promise<{ rows: AdminBooking[]; total: number }> {
+/** `donePaise`: service value of the matching bookings marked done (same rule as Reports). */
+export async function listBookings(filters: BookingFilters): Promise<{ rows: AdminBooking[]; total: number; donePaise: number }> {
   const page = Math.max(1, filters.page ?? 1);
   const q = filters.q?.trim();
   const digits = q?.replace(/\D/g, "");
@@ -261,6 +265,8 @@ export async function listBookings(filters: BookingFilters): Promise<{ rows: Adm
   if (filters.from) conditions.push(sql`b.starts_at >= ${istDayRange(filters.from).start}`);
   else if (sort === "upcoming") conditions.push(sql`b.starts_at >= ${istDayRange(istToday()).start}`);
   if (filters.to) conditions.push(sql`b.starts_at < ${istDayRange(filters.to).end}`);
+  if (filters.customerId) conditions.push(sql`b.customer_id = ${filters.customerId}`);
+  if (filters.staffId) conditions.push(sql`b.staff_id = ${filters.staffId}`);
   if (filters.status === "active") conditions.push(sql`b.status in ('pending', 'confirmed')`);
   else if (filters.status) conditions.push(sql`b.status = ${filters.status}`);
   if (q) {
@@ -274,29 +280,50 @@ export async function listBookings(filters: BookingFilters): Promise<{ rows: Adm
   }
   const where = conditions.reduce((acc, c) => sql`${acc} and ${c}`);
 
-  const [rows, [{ total }]] = await Promise.all([
+  const [rows, [{ total, done_paise }]] = await Promise.all([
     sql<BookingRow[]>`
       select ${bookingColumns}
       from bookings b join staff st on st.id = b.staff_id join customers c on c.id = b.customer_id
       where ${where}
-      order by ${sort === "upcoming" ? sql`b.starts_at asc` : sort === "newest" ? sql`b.created_at desc` : sql`b.starts_at desc`}, b.id
+      order by ${
+        sort === "upcoming" || sort === "oldest" ? sql`b.starts_at asc` : sort === "newest" ? sql`b.created_at desc` : sql`b.starts_at desc`
+      }, b.id
       limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
-    sql<{ total: number }[]>`
-      select count(*)::int as total
+    sql<{ total: number; done_paise: number }[]>`
+      select count(*)::int as total, coalesce(sum(b.total_paise) filter (where b.status = 'completed'), 0)::float8 as done_paise
       from bookings b join customers c on c.id = b.customer_id
       where ${where}`,
   ]);
-  return { rows: rows.map(toAdminBooking), total };
+  return { rows: rows.map(toAdminBooking), total, donePaise: done_paise };
 }
 
-/** Everything a customer has booked (not lapsed holds), latest first, for their profile. */
-export async function listCustomerBookings(customerId: string): Promise<AdminBooking[]> {
-  const rows = await sql<BookingRow[]>`
-    select ${bookingColumns}
-    from bookings b join staff st on st.id = b.staff_id join customers c on c.id = b.customer_id
-    where b.customer_id = ${customerId} and ${liveBookings}
-    order by b.starts_at desc, b.id`;
-  return rows.map(toAdminBooking);
+/** Confirmed or awaiting payment, and not started yet. */
+const upcomingBookings = (now: Date) => sql`b.status in ('pending', 'confirmed') and b.starts_at > ${now}`;
+
+/**
+ * What a customer's profile shows in full: everything coming up (soonest first), their latest
+ * `recentLimit` past or cancelled bookings, and any booking that still owes them a refund.
+ * The rest of their history is paged through `listBookings({ customerId })`.
+ */
+export async function getCustomerBookings(
+  customerId: string,
+  now: Date,
+  recentLimit: number,
+): Promise<{ upcoming: AdminBooking[]; recent: AdminBooking[]; refundDue: AdminBooking[] }> {
+  const from = sql`from bookings b join staff st on st.id = b.staff_id join customers c on c.id = b.customer_id`;
+  const mine = sql`b.customer_id = ${customerId} and ${liveBookings}`;
+  const [upcoming, recent, refundDue] = await Promise.all([
+    sql<BookingRow[]>`select ${bookingColumns} ${from} where ${mine} and ${upcomingBookings(now)} order by b.starts_at, b.id`,
+    sql<BookingRow[]>`
+      select ${bookingColumns} ${from} where ${mine} and not (${upcomingBookings(now)})
+      order by b.starts_at desc, b.id limit ${recentLimit}`,
+    // Same rule as `refundDue` in toAdminBooking.
+    sql<BookingRow[]>`
+      select * from (select ${bookingColumns} ${from} where ${mine}) b
+      where b.needs_review or (b.status = 'cancelled' and b.paid_paise > 0)
+      order by b.starts_at desc, b.id`,
+  ]);
+  return { upcoming: upcoming.map(toAdminBooking), recent: recent.map(toAdminBooking), refundDue: refundDue.map(toAdminBooking) };
 }
 
 export async function getAdminBooking(id: string): Promise<AdminBooking | null> {
