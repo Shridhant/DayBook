@@ -3,6 +3,7 @@ import { nextStatus, staffActions, type BookingStatus, type StaffAction } from "
 import { sql } from "@/lib/db";
 import { istDayRange, timeToMinutes, toIst, weekdayOf, type DateKey } from "@/lib/time";
 import { AdminError, notFound } from "./admin/http";
+import { isBilled } from "./billing";
 import { leaveRange, type LeaveInput } from "./admin/rules";
 import { onLeaveRequested } from "./notifications";
 
@@ -49,12 +50,13 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
     sql<
       {
         id: string; code: string; status: BookingStatus; source: StaffBooking["source"]; starts_at: Date; ends_at: Date;
-        customer_name: string; customer_phone: string; notes: string | null; items: StaffBooking["items"] | null;
+        customer_name: string; customer_phone: string; notes: string | null; items: StaffBooking["items"] | null; billed: boolean;
       }[]
     >`
       select b.id, b.code, b.status, b.source, b.starts_at, b.ends_at, c.name as customer_name, c.phone as customer_phone, b.notes,
              (select json_agg(json_build_object('name', i.name_snapshot, 'durationMin', i.duration_snapshot_min) order by i.position)
-              from booking_items i where i.booking_id = b.id) as items
+              from booking_items i where i.booking_id = b.id) as items,
+             exists (select 1 from bills bl where bl.booking_id = b.id and bl.status = 'closed') as billed
       from bookings b join customers c on c.id = b.customer_id
       where b.staff_id = ${staffId} and b.status in ('confirmed', 'completed', 'no_show')
         and b.starts_at >= ${day.start} and b.starts_at < ${day.end}
@@ -82,7 +84,8 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
       customer: { name: r.customer_name, phone: settings.show_customer_phone_to_staff ? r.customer_phone : null },
       items: r.items ?? [],
       notes: r.notes,
-      actions: staffActions(r.status, r.starts_at, now),
+      // A billed visit stays done: undoing it is the owner's call (void the bill).
+      actions: staffActions(r.status, r.starts_at, now).filter((a) => !(a === "reopen" && r.billed)),
     })),
   };
 }
@@ -95,6 +98,9 @@ export async function applyStaffAction(staffId: string, bookingId: string, actio
   if (!booking) throw notFound("Booking");
   if (!staffActions(booking.status, booking.starts_at, now).includes(action)) {
     throw new AdminError(409, "not_allowed", booking.starts_at > now ? "You can mark this once the appointment starts." : "This booking can't be changed that way.");
+  }
+  if (action === "reopen" && (await isBilled(bookingId))) {
+    throw new AdminError(409, "not_allowed", "This visit has been billed at the front desk, so it can't be undone here.");
   }
   const next = nextStatus(booking.status, action);
   // Conditional on the status we read, so a front-desk change at the same moment wins cleanly.

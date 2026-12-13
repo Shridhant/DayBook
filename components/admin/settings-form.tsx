@@ -86,11 +86,11 @@ export function SettingsForm({ settings }: { settings: AdminSettings }) {
 
 /* ---------- Overview rows ---------- */
 
-function Rows({ children }: { children: ReactNode }) {
+export function Rows({ children }: { children: ReactNode }) {
   return <div className="-mx-5 -mb-5 divide-y divide-line border-t border-line">{children}</div>;
 }
 
-function Row({ label, hint, value, onClick }: { label: string; hint?: string; value: ReactNode; onClick: () => void }) {
+export function Row({ label, hint, value, onClick }: { label: string; hint?: string; value: ReactNode; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -142,7 +142,7 @@ function HoursSummary({ hours }: { hours: Hours }) {
 
 /* ---------- Edit dialogs ---------- */
 
-function EditDialog({
+export function EditDialog({
   title,
   description,
   busy,

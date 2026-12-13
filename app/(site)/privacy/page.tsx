@@ -25,6 +25,11 @@ export default function PrivacyPage() {
           (for example, the shapes or shades you like). Only our studio team sees them; you can ask to see or delete them.
         </li>
         <li>
+          <strong>When you pay at the studio:</strong> a bill with your name, mobile number, the services, any discount, tip and how you paid
+          (cash, UPI or card, without any card or account numbers). You get a private link to your receipt. Bills are tax records, so we
+          keep them as long as the law requires.
+        </li>
+        <li>
           <strong>When you pay:</strong> Razorpay handles the payment. We receive only what we need to match it to your booking: the payment
           reference, amount, status and method type (for example &quot;card&quot; or &quot;UPI&quot;). We never see or store your card
           number, UPI PIN or bank login.

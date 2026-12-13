@@ -25,10 +25,12 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
 
   const live = schedule.bookings.filter((b) => b.status !== "cancelled");
   const onShift = schedule.staff.filter((s) => s.shifts.length > 0 && s.leave.length === 0).length;
+  // Still to collect: visits not yet billed (a closed bill has been paid in full).
   const dueAtStudio = live
-    .filter((b) => b.status === "confirmed" || b.status === "completed")
+    .filter((b) => (b.status === "confirmed" || b.status === "completed") && !b.bill)
     .reduce((sum, b) => sum + Math.max(0, b.totalPaise - b.paidPaise), 0);
   const refundsDue = schedule.bookings.filter((b) => b.refundDue).length;
+  const toBill = schedule.bookings.filter((b) => b.toBill).length;
 
   return (
     <>
@@ -48,7 +50,12 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat icon={CalendarCheck} label="Bookings" value={live.length} hint={`${live.filter((b) => b.status === "pending").length} awaiting payment`} />
           <Stat icon={Users} label="Artists on shift" value={onShift} total={schedule.staff.length} />
-          <Stat icon={IndianRupee} label="Due at the studio" value={formatINR(dueAtStudio)} hint="Confirmed and completed" />
+          <Stat
+            icon={IndianRupee}
+            label="Due at the studio"
+            value={formatINR(dueAtStudio)}
+            hint={toBill ? `${toBill} done, not billed yet` : "Confirmed and not yet billed"}
+          />
           {date === today ? (
             <Stat icon={ReceiptText} label="Collected online today" value={formatINR(schedule.collectedTodayPaise)} hint={refundsDue ? `${refundsDue} refund due` : "No refunds due"} />
           ) : (

@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { STAFF_ROLES } from "@/lib/auth-schema";
+import { COUNTER_METHODS, GST_MODES, GSTIN_PATTERN } from "@/lib/billing";
 import { STAFF_ACTIONS } from "@/lib/booking-status";
 import { isDateKey } from "@/lib/time";
 import { rupeesSchema } from "./http";
@@ -146,3 +147,51 @@ export const teamUpdateSchema = z.object({
   staffId: z.uuid().nullable().optional(),
 });
 export const passwordSchema = z.object({ password });
+
+/* ---------- Billing (server/billing.ts) ---------- */
+
+export const checkoutSchema = z.object({
+  items: z
+    .array(
+      z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("booked"), position: z.number().int().min(0).max(100) }),
+        z.object({ kind: z.literal("service"), serviceId: z.uuid() }),
+        z.object({ kind: z.literal("custom"), name: text(60).min(2, "Name the item"), price: rupeesSchema }),
+      ]),
+    )
+    .min(1, "Add at least one service")
+    .max(30),
+  discount: z
+    .discriminatedUnion("type", [
+      z.object({ type: z.literal("amount"), amount: rupeesSchema }),
+      z.object({ type: z.literal("percent"), percent: z.number().int("Use a whole percentage").min(0).max(100) }),
+    ])
+    .nullable(),
+  discountReason: optionalText(120),
+  tip: rupeesSchema,
+  tipStaffId: z.uuid().nullable(),
+  payments: z.array(z.object({ method: z.enum(COUNTER_METHODS), amount: rupeesSchema })).max(COUNTER_METHODS.length),
+});
+
+export const voidBillSchema = z.object({ reason: text(200).min(3, "Say why the bill is void") });
+
+export const billingSettingsSchema = z.object({
+  gstMode: z.enum(GST_MODES),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .nullish()
+    .transform((v) => v || null)
+    .refine((v) => v === null || GSTIN_PATTERN.test(v), "That doesn't look like a GSTIN (15 characters, e.g. 07AAACB1234C1Z5)"),
+  legalName: optionalText(120),
+  billingAddress: optionalText(300),
+  pricesIncludeGst: z.boolean(),
+  sacCode: z.string().regex(/^[0-9]{6}$/, "SAC codes are 6 digits"),
+  invoicePrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{1,5}$/, "1–5 letters or digits"),
+  frontDeskMaxDiscountPercent: z.number().int().min(0).max(100),
+});

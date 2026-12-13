@@ -349,7 +349,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
                           STATUS_TREATMENT[b.status],
                         )}
                         style={{ top: y(b.startMin) + 1.5, height: blockHeight }}
-                        aria-label={`${formatTime(b.startMin)} ${b.customer.name}, ${services}, ${STATUS_LABEL[b.status]}`}
+                        aria-label={`${formatTime(b.startMin)} ${b.customer.name}, ${services}, ${STATUS_LABEL[b.status]}${b.toBill ? ", not billed yet" : ""}`}
                       >
                         <span className="absolute top-1 bottom-1 left-1 w-[3px] rounded-full bg-(--tone-bar)" aria-hidden />
                         {fresh.has(b.id) && (
@@ -363,6 +363,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
                           {b.status === "pending" ? "Awaiting payment · " : ""}
                           {shortTime(b.startMin)} – {shortTime(b.endMin)}
                           {b.refundDue && <span className="font-semibold text-warning"> · refund due</span>}
+                          {b.toBill && <span className="font-semibold text-warning"> · to bill</span>}
                         </span>
                         {blockHeight >= 56 && <span className="mt-0.5 block truncate text-[12px] leading-4 opacity-70">{services}</span>}
                       </button>

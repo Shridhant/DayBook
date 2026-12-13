@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, CalendarClock, Check, ChevronRight, MessageCircle, Phone, RotateCcw, Undo2, UserX } from "lucide-react";
+import { Ban, CalendarClock, Check, ChevronRight, ExternalLink, FileX, MessageCircle, Phone, ReceiptText, RotateCcw, Undo2, UserX } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -16,6 +16,7 @@ import { formatINR } from "@/lib/money";
 import { formatIndianMobile, toE164 } from "@/lib/phone";
 import { formatDate, formatDuration, formatInstantTime, formatTime, toIst } from "@/lib/time";
 import type { AdminBooking, AdminRefund } from "@/server/admin/bookings";
+import { adminFetch } from "./admin-kit";
 import { useShellUser } from "./admin-shell";
 import { SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from "./booking-ui";
 import { MoveBookingDialog, type MoveArtist } from "./move-booking-dialog";
@@ -113,7 +114,9 @@ export function BookingSheet({
 }) {
   const toast = useToast();
   const isOwner = useShellUser()?.role === "owner";
-  const [busy, setBusy] = useState<AdminAction | "refund" | null>(null);
+  const [busy, setBusy] = useState<AdminAction | "refund" | "void" | null>(null);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [refundWithCancel, setRefundWithCancel] = useState(false);
@@ -170,9 +173,33 @@ export function BookingSheet({
     }
   }
 
+  /** Owner only: the bill shows as void and the visit can be checked out again. */
+  async function voidBill() {
+    if (!booking?.bill) return;
+    setBusy("void");
+    try {
+      const { booking: updated } = await adminFetch<{ booking: AdminBooking }>(`/api/admin/bills/${booking.bill.id}/void`, {
+        method: "POST",
+        body: { reason: voidReason },
+      });
+      onUpdated(updated);
+      toast({ title: `Bill ${booking.bill.number} voided`, description: "Check the visit out again to make a new bill.", tone: "success" });
+      setVoidOpen(false);
+      setVoidReason("");
+    } catch (error) {
+      toast({ title: "Couldn't void the bill", description: error instanceof Error ? error.message : undefined, tone: "error" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // The sheet only renders after a click (client-side), so reading the clock here is safe.
   const now = new Date();
-  const actions = booking ? availableActions(booking.status, new Date(booking.startsAt), now) : [];
+  const allowed = booking ? availableActions(booking.status, new Date(booking.startsAt), now) : [];
+  // The front desk finishes a visit by checking it out (which marks it completed). A billed visit
+  // can't be reopened until the owner voids its bill.
+  const canCheckOut = Boolean(booking && !booking.bill && (allowed.includes("complete") || booking.status === "completed"));
+  const actions = allowed.filter((a) => a !== "complete" && !(a === "reopen" && booking?.bill));
   const noShowLater = booking?.status === "confirmed" && new Date(booking.startsAt) > now;
   const movable = Boolean(booking && artists && canMove(booking.status));
   const dueAtStudio = booking ? Math.max(0, booking.totalPaise - booking.paidPaise) : 0;
@@ -257,12 +284,41 @@ export function BookingSheet({
                     <dt className="text-muted">Paid online</dt>
                     <dd className="tabular-nums">{formatINR(booking.paidPaise)}</dd>
                   </div>
-                  <div className="flex justify-between font-medium">
-                    <dt>Due at the studio</dt>
-                    <dd className="tabular-nums">{formatINR(booking.status === "cancelled" ? 0 : dueAtStudio)}</dd>
-                  </div>
+                  {!booking.bill && (
+                    <div className="flex justify-between font-medium">
+                      <dt>Due at the studio</dt>
+                      <dd className="tabular-nums">{formatINR(booking.status === "cancelled" ? 0 : dueAtStudio)}</dd>
+                    </div>
+                  )}
                 </dl>
               </section>
+
+              {booking.bill && (
+                <section className="card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12px] text-muted">Billed</p>
+                      <p className="font-medium">
+                        <span className="font-mono text-[12px]">{booking.bill.number}</span> · <span className="tabular-nums">{formatINR(booking.bill.totalPaise)}</span>
+                      </p>
+                      {booking.bill.tipPaise > 0 && <p className="text-[12px] text-muted">Tip {formatINR(booking.bill.tipPaise)}</p>}
+                    </div>
+                    <div className="flex shrink-0 gap-1.5">
+                      <Button asChild size="sm">
+                        <a href={booking.bill.receiptPath} target="_blank" rel="noopener">
+                          <ExternalLink /> Receipt
+                        </a>
+                      </Button>
+                      {isOwner && (
+                        <Button size="sm" variant="ghost" onClick={() => setVoidOpen(true)} disabled={busy !== null}>
+                          <FileX /> Void
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+              {booking.toBill && <p className="text-[12px] font-medium text-warning">Marked done, not billed yet.</p>}
 
               {booking.notes && (
                 <section>
@@ -279,8 +335,16 @@ export function BookingSheet({
                 </section>
               )}
 
-              {(actions.length > 0 || movable || (isOwner && booking.paidPaise > 0)) && (
+              {(actions.length > 0 || movable || canCheckOut || (isOwner && booking.paidPaise > 0)) && (
                 <div className="flex flex-wrap gap-1.5 border-t border-line pt-4">
+                  {canCheckOut && (
+                    <Button asChild variant="primary" size="md">
+                      <Link href={`/admin/bookings/${booking.id}/checkout`}>
+                        <ReceiptText /> Check out
+                        {booking.status === "confirmed" && dueAtStudio > 0 && <span className="tabular-nums opacity-80">· {formatINR(dueAtStudio)}</span>}
+                      </Link>
+                    </Button>
+                  )}
                   {movable && (
                     <Button
                       size="md"
@@ -318,7 +382,7 @@ export function BookingSheet({
                   })}
                   {noShowLater && (
                     <p className="w-full text-[12px] text-muted">
-                      {actions.includes("complete") ? "No-show can be marked once it starts." : "You can mark it done on the day, and no-show once it starts."}
+                      {canCheckOut ? "No-show can be marked once it starts." : "You can check it out on the day, and mark a no-show once it starts."}
                     </p>
                   )}
                   {isOwner && booking.paidPaise > 0 && (
@@ -392,6 +456,36 @@ export function BookingSheet({
               ))}
             <Field label="Reason (optional)" hint="Visible to the team only">
               <Textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+          </DialogContent>
+        )}
+      </Dialog>
+      <Dialog open={voidOpen} onOpenChange={(open) => busy !== "void" && setVoidOpen(open)}>
+        {booking?.bill && (
+          <DialogContent
+            size="sm"
+            title={`Void bill ${booking.bill.number}?`}
+            description="The bill stays on record marked VOID (its number isn't reused). The visit can then be checked out again with a new bill."
+            footer={
+              <>
+                <Button size="md" onClick={() => setVoidOpen(false)} disabled={busy === "void"}>
+                  Keep bill
+                </Button>
+                <Button
+                  size="md"
+                  variant="primary"
+                  className="bg-danger hover:bg-danger/90"
+                  loading={busy === "void"}
+                  disabled={voidReason.trim().length < 3}
+                  onClick={voidBill}
+                >
+                  Void bill
+                </Button>
+              </>
+            }
+          >
+            <Field label="Reason" hint="Kept with the bill, e.g. wrong payment method or wrong services">
+              <Input value={voidReason} maxLength={200} onChange={(e) => setVoidReason(e.target.value)} autoFocus />
             </Field>
           </DialogContent>
         )}

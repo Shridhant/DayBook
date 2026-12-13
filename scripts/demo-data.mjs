@@ -110,6 +110,7 @@ try {
       const ids = old.map((r) => r.id);
       await tx`delete from notifications where booking_id in ${tx(ids)}`;
       await tx`delete from email_outbox where exists (select 1 from unnest(${ids}::text[]) as id where dedupe_key like '%' || id || '%')`;
+      await tx`delete from bills where booking_id in ${tx(ids)}`;
       await tx`delete from refunds where booking_id in ${tx(ids)}`;
       await tx`delete from payments where booking_id in ${tx(ids)}`;
       await tx`delete from booking_items where booking_id in ${tx(ids)}`;

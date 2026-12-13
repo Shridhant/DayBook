@@ -6,6 +6,7 @@ import { AvailabilityError, getAvailability } from "../availability-query";
 import { insertBooking, isPgError, loadServicesInOrder } from "../booking-insert";
 import { canMove, nextStatus, tooEarly, type AdminAction } from "@/lib/booking-status";
 import { totalPrice } from "@/lib/pricing";
+import { isBilled, receiptPath } from "../billing";
 import { onBookingCancelled, onBookingRescheduled } from "../notifications";
 
 /**
@@ -53,7 +54,13 @@ export type AdminBooking = {
   notes: string | null;
   cancelReason: string | null;
   holdExpiresAt: string | null;
+  /** The visit's bill, once checked out (voided bills don't count). */
+  bill: AdminBill | null;
+  /** Done but not billed yet (visits since billing started): the front desk should check it out. */
+  toBill: boolean;
 };
+
+export type AdminBill = { id: string; number: string; totalPaise: number; tipPaise: number; receiptPath: string };
 
 type BookingRow = {
   id: string;
@@ -78,6 +85,8 @@ type BookingRow = {
   items: AdminBooking["items"] | null;
   category: AdminBooking["category"];
   refunds: AdminRefund[] | null;
+  bill: Omit<AdminBill, "receiptPath"> | null;
+  to_bill: boolean;
 };
 
 const bookingColumns = sql`
@@ -98,7 +107,12 @@ const bookingColumns = sql`
   (select json_agg(json_build_object('id', r.id, 'amountPaise', r.amount_paise, 'status', r.status, 'source', r.source,
                                      'reason', r.reason, 'failureReason', r.failure_reason, 'createdAt', r.created_at)
                    order by r.created_at)
-   from refunds r where r.booking_id = b.id) as refunds`;
+   from refunds r where r.booking_id = b.id) as refunds,
+  (select json_build_object('id', bl.id, 'number', bl.number, 'totalPaise', bl.total_paise, 'tipPaise', bl.tip_paise)
+   from bills bl where bl.booking_id = b.id and bl.status = 'closed') as bill,
+  (b.status = 'completed'
+   and not exists (select 1 from bills bl where bl.booking_id = b.id and bl.status = 'closed')
+   and (b.starts_at at time zone 'Asia/Kolkata')::date >= (select billing_since from settings)) as to_bill`;
 
 /** Hide lapsed holds and expired rows: they no longer hold a slot. */
 const liveBookings = sql`b.status <> 'expired' and not (b.status = 'pending' and b.hold_expires_at <= now())`;
@@ -129,6 +143,8 @@ function toAdminBooking(r: BookingRow): AdminBooking {
     notes: r.notes,
     cancelReason: r.cancel_reason,
     holdExpiresAt: r.hold_expires_at?.toISOString() ?? null,
+    bill: r.bill ? { ...r.bill, receiptPath: receiptPath(r.bill.id) } : null,
+    toBill: r.to_bill,
   };
 }
 
@@ -162,7 +178,8 @@ export type DaySchedule = {
 
 /**
  * Changes whenever the day's calendar would: a booking added, moved, paid, marked or lapsed, a
- * payment or refund anywhere (the "collected today" figure), or leave approved or withdrawn.
+ * payment or refund anywhere (the "collected today" figure), a bill closed or voided, or leave
+ * approved or withdrawn.
  * Cheap enough to poll every few seconds from each open calendar.
  */
 export async function getScheduleVersion(date: DateKey): Promise<string> {
@@ -173,6 +190,7 @@ export async function getScheduleVersion(date: DateKey): Promise<string> {
        from bookings b where b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired'),
       (select concat_ws(':', count(*), max(updated_at)) from payments),
       (select concat_ws(':', count(*), max(updated_at)) from refunds),
+      (select concat_ws(':', count(*), max(updated_at)) from bills),
       (select concat_ws(':', count(*), max(updated_at)) from staff_leave)
     )) as version`;
   return version;
@@ -359,6 +377,9 @@ export async function applyBookingAction(params: {
   if (!next) throw new AdminBookingError("not_allowed", `A ${current.status.replace("_", "-")} booking can't be changed that way.`);
   const early = tooEarly(params.action, current.starts_at, now);
   if (early) throw new AdminBookingError("not_allowed", early);
+  if (params.action === "reopen" && (await isBilled(params.bookingId))) {
+    throw new AdminBookingError("not_allowed", "This visit has been billed. The owner can void the bill first.");
+  }
 
   // Conditional on the status we read, so two people acting at once can't both win.
   await sql.begin(async (tx) => {
