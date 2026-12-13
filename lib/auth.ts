@@ -42,8 +42,9 @@ export const auth = betterAuth({
     enabled: true,
     window: 60,
     max: 100,
-    // Brute-force protection on login: 5 attempts per minute per IP.
-    customRules: { "/sign-in/email": { window: 60, max: 5 } },
+    // Brute-force protection on login, and on guessing the current password from a signed-in
+    // screen: 5 attempts per minute per IP.
+    customRules: { "/sign-in/email": { window: 60, max: 5 }, "/change-password": { window: 60, max: 5 } },
   },
   advanced: authSchemaOptions.advanced,
   databaseHooks: {

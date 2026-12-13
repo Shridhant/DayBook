@@ -4,6 +4,7 @@ import { CalendarDays, CalendarOff, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { ChangePasswordButton } from "@/components/admin/change-password";
 import { SignOutButton } from "@/components/admin/sign-out-button";
 import { ThemeToggle } from "@/components/admin/theme";
 import { Avatar } from "@/components/ui/avatar";
@@ -51,6 +52,7 @@ export function StaffShell({ name, brand, children }: { name: string; brand: str
                 {name}
               </span>
               <ThemeToggle />
+              <ChangePasswordButton />
               <SignOutButton iconOnly />
             </div>
           </div>

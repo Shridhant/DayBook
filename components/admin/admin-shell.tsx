@@ -41,6 +41,7 @@ import { PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { CommandPaletteProvider, useCommandPalette, useSearchShortcut } from "./command-palette";
 import { NotificationBell, NotificationsProvider } from "./notification-bell";
+import { ChangePasswordDialog } from "./change-password";
 import { useSignOut } from "./sign-out-button";
 import { useAdminTheme } from "./theme";
 
@@ -252,63 +253,71 @@ function NotificationsRow({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** The signed-in person; opens their menu (theme, sidebar, website, sign out). */
+/** The signed-in person; opens their menu (theme, sidebar, website, password, sign out). */
 function AccountMenu({ user, rail, collapsed }: { user: ShellUser; rail: boolean; collapsed: boolean }) {
   const theme = useAdminTheme();
   const { signOut, busy } = useSignOut();
+  // The dialog sits outside the menu, which closes when an item is chosen.
+  const [passwordOpen, setPasswordOpen] = useState(false);
   return (
-    <Menu>
-      <RailTooltip label={user.name} collapsed={collapsed}>
-        <MenuTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              "flex h-11 w-full items-center gap-2.5 rounded-xl p-[6px] text-left outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-accent/25 data-[state=open]:bg-hover",
-              `transition-[width,background-color] duration-300 ${DRAWER_EASE} rail:w-11 motion-reduce:transition-none`,
-            )}
-            aria-label={`${user.name}, account menu`}
-          >
-            <Avatar name={user.name} size="md" />
-            <span className={cn("min-w-0 flex-1 leading-tight", FADE)}>
-              <span className="block truncate text-[13px] font-medium">{user.name}</span>
-              <span className="block truncate text-[11px] text-muted">{roleLabel[user.role] ?? user.role}</span>
-            </span>
-            <ChevronsUpDown aria-hidden className={cn("size-4 shrink-0 text-muted", FADE)} />
-          </button>
-        </MenuTrigger>
-      </RailTooltip>
-      <MenuContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} className="w-60">
-        <MenuLabel className="pb-1.5">
-          <span className="block truncate text-[13px] font-medium text-ink">{user.name}</span>
-          <span className="block truncate font-normal">{user.email}</span>
-        </MenuLabel>
-        <MenuSeparator />
-        <MenuItem onSelect={theme.toggle}>
-          {theme.dark ? <Sun /> : <Moon />} {theme.dark ? "Light mode" : "Dark mode"}
-        </MenuItem>
-        {rail && (
-          <MenuItem onSelect={toggleSidebar}>
-            <PanelLeft /> {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            <kbd className="ml-auto font-sans text-[11px] text-muted">{shortcutLabel()}</kbd>
+    <>
+      <Menu>
+        <RailTooltip label={user.name} collapsed={collapsed}>
+          <MenuTrigger asChild>
+            <button
+              type="button"
+              className={cn(
+                "flex h-11 w-full items-center gap-2.5 rounded-xl p-[6px] text-left outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-accent/25 data-[state=open]:bg-hover",
+                `transition-[width,background-color] duration-300 ${DRAWER_EASE} rail:w-11 motion-reduce:transition-none`,
+              )}
+              aria-label={`${user.name}, account menu`}
+            >
+              <Avatar name={user.name} size="md" />
+              <span className={cn("min-w-0 flex-1 leading-tight", FADE)}>
+                <span className="block truncate text-[13px] font-medium">{user.name}</span>
+                <span className="block truncate text-[11px] text-muted">{roleLabel[user.role] ?? user.role}</span>
+              </span>
+              <ChevronsUpDown aria-hidden className={cn("size-4 shrink-0 text-muted", FADE)} />
+            </button>
+          </MenuTrigger>
+        </RailTooltip>
+        <MenuContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} className="w-60">
+          <MenuLabel className="pb-1.5">
+            <span className="block truncate text-[13px] font-medium text-ink">{user.name}</span>
+            <span className="block truncate font-normal">{user.email}</span>
+          </MenuLabel>
+          <MenuSeparator />
+          <MenuItem onSelect={theme.toggle}>
+            {theme.dark ? <Sun /> : <Moon />} {theme.dark ? "Light mode" : "Dark mode"}
           </MenuItem>
-        )}
-        <MenuItem asChild>
-          <a href="/" target="_blank" rel="noopener">
-            <ExternalLink /> View website
-          </a>
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem
-          disabled={busy}
-          onSelect={(event) => {
-            event.preventDefault(); // keep the menu while signing out, so the click isn't lost
-            void signOut();
-          }}
-        >
-          <LogOut /> {busy ? "Signing out…" : "Sign out"}
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+          {rail && (
+            <MenuItem onSelect={toggleSidebar}>
+              <PanelLeft /> {collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              <kbd className="ml-auto font-sans text-[11px] text-muted">{shortcutLabel()}</kbd>
+            </MenuItem>
+          )}
+          <MenuItem asChild>
+            <a href="/" target="_blank" rel="noopener">
+              <ExternalLink /> View website
+            </a>
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem onSelect={() => setPasswordOpen(true)}>
+            <KeyRound /> Change password
+          </MenuItem>
+          <MenuItem
+            disabled={busy}
+            onSelect={(event) => {
+              event.preventDefault(); // keep the menu while signing out, so the click isn't lost
+              void signOut();
+            }}
+          >
+            <LogOut /> {busy ? "Signing out…" : "Sign out"}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
+    </>
   );
 }
 
