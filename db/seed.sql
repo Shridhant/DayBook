@@ -4,7 +4,7 @@
 -- `users` (users.staff_id references staff) and lock everyone out. Staff logins come back unlinked.
 begin;
 
-truncate bill_payments, bill_items, bills, invoice_counters,
+truncate day_closes, tip_payouts, bill_payments, bill_items, bills, invoice_counters,
          payment_events, payments, booking_items, bookings, customers,
          staff_leave, staff_shifts, staff_services, services, service_categories,
          portfolio_items, instagram_posts, testimonials, salon_closures, opening_hours

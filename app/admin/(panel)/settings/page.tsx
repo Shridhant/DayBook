@@ -8,19 +8,20 @@ import { getSettingsAdmin } from "@/server/admin/settings-admin";
 import { financialYear } from "@/lib/billing";
 import { istToday } from "@/lib/time";
 import { getBillingSettings } from "@/server/billing";
+import { getMoneySettings } from "@/server/money";
 
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
   await requirePageUser(OWNER_ONLY);
-  const [settings, billing] = await Promise.all([getSettingsAdmin(), getBillingSettings()]);
+  const [settings, billing, drawer] = await Promise.all([getSettingsAdmin(), getBillingSettings(), getMoneySettings()]);
   return (
     <>
       <PageHeader title="Settings" description="How customers book, pay and are billed. Click a row to change it." />
       <PageBody>
         <SettingsForm settings={settings} />
         <div className="mx-auto max-w-3xl">
-          <BillingSettingsSection settings={billing} fy={financialYear(istToday())} />
+          <BillingSettingsSection settings={billing} drawer={drawer} fy={financialYear(istToday())} />
         </div>
       </PageBody>
     </>

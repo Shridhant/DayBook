@@ -1,6 +1,7 @@
 // Fills the demo database with realistic activity: about six months of history (so Reports show
-// growth, regulars, no-shows and lapsed clients) and two weeks ahead (calendar, bookings list,
-// staff portal and notifications look like a busy salon during a pitch).
+// growth, regulars, no-shows and lapsed clients, and every past visit has a bill paid by UPI, cash
+// or card) and two weeks ahead (calendar, bookings list, staff portal and notifications look like
+// a busy salon during a pitch).
 //
 // Re-runnable: removes only what it created before (customers with phones 99999xxxxx, which no
 // real Indian number uses here) and never touches other bookings. Run `npm run db:seed` first for
@@ -63,6 +64,133 @@ const LAST = ["Malhotra", "Bansal", "Arora", "Khanna", "Gupta", "Sethi", "Chopra
 const NOTES = ["Almond shape, nude base please", "First time with extensions", "Wedding on Saturday!", "Allergic to some acetone removers",
   "Bringing a reference photo", "Short square, matte finish", "Running 10 min late sometimes, sorry!", "Pastel French tips"];
 
+/* ---------- Bills (the same maths as lib/billing.ts) ---------- */
+
+const GST_RATE = 18;
+const percentOf = (amount, percent) => Math.floor((amount * percent + 50) / 100);
+const roundToRupee = (amount) => Math.floor((amount + 50) / 100) * 100;
+
+function spread(total, amounts) {
+  const sum = amounts.reduce((s, a) => s + a, 0);
+  if (sum === 0 || total === 0) return amounts.map(() => 0);
+  const exact = amounts.map((a) => (a * total) / sum);
+  const parts = exact.map(Math.floor);
+  let left = total - parts.reduce((s, p) => s + p, 0);
+  const order = exact.map((e, i) => ({ i, rest: e - Math.floor(e) })).sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of order) {
+    if (left === 0) break;
+    parts[i] += 1;
+    left -= 1;
+  }
+  return parts;
+}
+
+function lineTax(amount, rules) {
+  if (rules.gst_mode !== "regular") return { taxable: amount, tax: 0 };
+  if (rules.prices_include_gst) {
+    const taxable = Math.floor((amount * 100 + (100 + GST_RATE) / 2) / (100 + GST_RATE));
+    return { taxable, tax: amount - taxable };
+  }
+  return { taxable: amount, tax: percentOf(amount, GST_RATE) };
+}
+
+function billNumber(prefix, fy, seq) {
+  const yy = (n) => String(n % 100).padStart(2, "0");
+  return `${prefix}/${yy(fy)}${yy(fy + 1)}/${String(seq).padStart(4, "0")}`;
+}
+
+/** Financial year (April–March) of an IST date key, as the year it starts in. */
+function financialYear(key) {
+  const [year, month] = key.split("-").map(Number);
+  return month >= 4 ? year : year - 1;
+}
+
+/**
+ * A bill for every visit marked done: checked out a few minutes after it ended, sometimes with a
+ * discount or a tip, paid by UPI mostly, then cash, then card (now and then split). Oldest first,
+ * so numbers run in order.
+ */
+function makeBills(rows, rules, closedBy) {
+  const out = { bills: [], items: [], payments: [] };
+  const paidOnline = new Map(rows.payments.map((p) => [p.booking_id, p.amount_paise - p.refunded_paise]));
+  const done = rows.bookings.filter((b) => b.status === "completed").sort((a, b) => a.ends_at - b.ends_at);
+  for (const booking of done) {
+    const closedAt = new Date(booking.ends_at.getTime() + (5 + Math.floor(random() * 15)) * 60_000);
+    if (closedAt > now) continue;
+    const lines = rows.items.filter((i) => i.booking_id === booking.id).sort((a, b) => a.position - b.position);
+    const prices = lines.map((l) => l.price_snapshot_paise);
+    const subtotal = prices.reduce((s, p) => s + p, 0);
+    const online = paidOnline.get(booking.id) ?? 0;
+    let discount = chance(0.08) ? percentOf(subtotal, pick([5, 10])) : 0;
+    if (subtotal - discount < online) discount = 0;
+    const shares = spread(discount, prices);
+    const taxed = lines.map((l, i) => ({ ...l, discount: shares[i], ...lineTax(l.price_snapshot_paise - shares[i], rules) }));
+    const taxable = taxed.reduce((s, l) => s + l.taxable, 0);
+    const tax = taxed.reduce((s, l) => s + l.tax, 0);
+    const cgst = Math.ceil(tax / 2);
+    const total = roundToRupee(taxable + tax);
+    const tip = chance(0.15) ? pick([5000, 10000, 10000, 20000, 30000]) : 0;
+    const due = total + tip - online;
+    if (due < 0) continue; // would need a refund first, as at a real checkout
+
+    const id = randomUUID();
+    const key = new Date(closedAt.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+    out.bills.push({
+      id,
+      booking_id: booking.id,
+      customer_id: booking.customer_id,
+      number: "",
+      fy: financialYear(key),
+      seq: 0,
+      gst_mode: rules.gst_mode,
+      gstin: rules.gst_mode === "none" ? null : rules.gstin,
+      legal_name: rules.legal_name,
+      billing_address: rules.billing_address,
+      sac_code: rules.sac_code,
+      prices_include_gst: rules.prices_include_gst,
+      gst_rate_percent: rules.gst_mode === "regular" ? GST_RATE : 0,
+      subtotal_paise: subtotal,
+      discount_paise: discount,
+      discount_reason: discount ? pick(["Regular client", "Festive offer", "Took longer than planned"]) : null,
+      taxable_paise: taxable,
+      cgst_paise: cgst,
+      sgst_paise: tax - cgst,
+      round_off_paise: total - (taxable + tax),
+      total_paise: total,
+      tip_paise: tip,
+      tip_staff_id: tip ? booking.staff_id : null,
+      closed_at: closedAt,
+      closed_by: closedBy,
+      created_at: closedAt,
+      updated_at: closedAt,
+    });
+    taxed.forEach((l, position) =>
+      out.items.push({
+        bill_id: id,
+        position,
+        service_id: l.service_id,
+        staff_id: booking.staff_id,
+        name: l.name_snapshot,
+        price_paise: l.price_snapshot_paise,
+        discount_paise: l.discount,
+        taxable_paise: l.taxable,
+        tax_paise: l.tax,
+      }),
+    );
+    if (online > 0) out.payments.push({ bill_id: id, method: "online", amount_paise: online });
+    if (due > 0) {
+      const method = chance(0.6) ? "upi" : chance(0.7) ? "cash" : "card";
+      if (method !== "card" && due >= 100000 && chance(0.06)) {
+        const cash = Math.floor(due / 2 / 10000) * 10000;
+        out.payments.push({ bill_id: id, method: "cash", amount_paise: cash }, { bill_id: id, method: "upi", amount_paise: due - cash });
+      } else {
+        out.payments.push({ bill_id: id, method, amount_paise: due });
+      }
+    }
+  }
+  return out;
+}
+
 const sql = postgres(url, { max: 1, onnotice: () => {} });
 
 try {
@@ -78,6 +206,15 @@ try {
   const skillsOf = (staffId) => skills.filter((k) => k.staff_id === staffId).map((k) => serviceById.get(k.service_id)).filter(Boolean);
   const french = services.find((s) => /french|chrome/i.test(s.name));
   const admin = (await sql`select id from users where role in ('owner', 'receptionist') order by role limit 1`)[0];
+  let [billing] = await sql`
+    select gst_mode, gstin, legal_name, billing_address, prices_include_gst, sac_code, invoice_prefix from settings`;
+  if (billing.gst_mode !== "none" && !billing.gstin) {
+    // Checkout is blocked without a GSTIN; a sample one (Delhi) lets the demo bill. Change it in Settings.
+    [billing] = await sql`
+      update settings set gstin = '07AABCD1234E1Z5'
+      returning gst_mode, gstin, legal_name, billing_address, prices_include_gst, sac_code, invoice_prefix`;
+    console.log("  Set a sample GSTIN (07AABCD1234E1Z5) so demo visits can be billed.");
+  }
 
   /** Same rule as lib/pricing.ts: largest override, else the settings rule, capped at the total. */
   function amountDueNow(items) {
@@ -305,6 +442,26 @@ try {
       for (let i = 0; i < list.length; i += 500) await tx`insert into ${tx(table)} ${tx(list.slice(i, i + 500))}`;
     }
 
+    const bills = makeBills(rows, billing, admin?.id ?? null);
+    // Number demo bills from 1 in a financial year that has no other bills, else after the last one.
+    const byFy = Map.groupBy(bills.bills, (b) => b.fy);
+    for (const [fy, list] of byFy) {
+      const [{ others }] = await tx`
+        select count(*)::int as others from bills bl join customers c on c.id = bl.customer_id
+        where bl.fy = ${fy} and c.phone not like ${`${PHONE_PREFIX}%`}`;
+      const [counter] = await tx`select last_number from invoice_counters where fy = ${fy}`;
+      let seq = others > 0 ? (counter?.last_number ?? 0) : 0;
+      for (const bill of list) {
+        seq += 1;
+        bill.seq = seq;
+        bill.number = billNumber(billing.invoice_prefix, fy, seq);
+      }
+      await tx`insert into invoice_counters (fy, last_number) values (${fy}, ${seq}) on conflict (fy) do update set last_number = ${seq}`;
+    }
+    for (const [table, list] of [["bills", bills.bills], ["bill_items", bills.items], ["bill_payments", bills.payments]]) {
+      for (let i = 0; i < list.length; i += 500) await tx`insert into ${tx(table)} ${tx(list.slice(i, i + 500))}`;
+    }
+
     // A few recent "new booking" alerts so the bell has something to show.
     for (const r of recentOnline.slice(-5)) {
       await tx`
@@ -313,7 +470,7 @@ try {
                 ${r.id}, ${`demo:confirmed:${r.id}`}, ${r.createdAt})`;
     }
 
-    console.log(`✓ Demo data: ${created} bookings over ${DAYS_BACK + DAYS_AHEAD + 1} days, ${CUSTOMERS} customers, leave and alerts.`);
+    console.log(`✓ Demo data: ${created} bookings over ${DAYS_BACK + DAYS_AHEAD + 1} days, ${bills.bills.length} bills, ${CUSTOMERS} customers, leave and alerts.`);
   });
 } finally {
   await sql.end();

@@ -88,6 +88,44 @@ const GLANCE: Metric[] = [
   },
 ];
 
+const counter = (s: ReportSummary) => (s.takings ? s.takings.upiPaise + s.takings.cashPaise + s.takings.cardPaise : null);
+const money = (pick: (t: NonNullable<ReportSummary["takings"]>) => number) => (s: ReportSummary) => (s.takings ? pick(s.takings) : null);
+const inr = (v: number | null) => (v === null ? "–" : formatINR(v));
+
+/** From the bills: hidden with a category filter, because a bill's payments and tips cover all its services. */
+const TAKINGS: Metric[] = [
+  {
+    label: "Taken at the counter",
+    value: (s) => inr(counter(s)),
+    hint: (s) =>
+      s.takings ? `UPI ${formatINR(s.takings.upiPaise)} · cash ${formatINR(s.takings.cashPaise)} · card ${formatINR(s.takings.cardPaise)}` : "",
+    measure: counter,
+    kind: "change",
+  },
+  {
+    label: "GST collected",
+    value: (s) => inr(money((t) => t.gstPaise)(s)),
+    hint: () => "On the bills; not part of revenue",
+    measure: money((t) => t.gstPaise),
+    kind: "change",
+  },
+  {
+    label: "Discounts given",
+    value: (s) => inr(money((t) => t.discountPaise)(s)),
+    hint: () => "Taken off bills at checkout",
+    measure: money((t) => t.discountPaise),
+    kind: "change",
+    upIsGood: false,
+  },
+  {
+    label: "Tips",
+    value: (s) => inr(money((t) => t.tipsPaise)(s)),
+    hint: () => "For the artists; not part of revenue",
+    measure: money((t) => t.tipsPaise),
+    kind: "change",
+  },
+];
+
 export function ReportView({ report, today, openHours }: { report: Report; today: string; openHours: [number, number] }) {
   const { summary: s, comparison } = report;
   const partial = comparison && (comparison.currentRange.from !== report.filters.from || comparison.currentRange.to !== report.filters.to);
@@ -121,6 +159,11 @@ export function ReportView({ report, today, openHours }: { report: Report; today
           Revenue only counts bookings marked done, so it may be lower than it really was.
         </Alert>
       )}
+      {s.unbilled > 0 && (
+        <Alert size="app" tone="info" title={`${s.unbilled} visit${s.unbilled === 1 ? " was" : "s were"} marked done without a bill`}>
+          {s.unbilled === 1 ? "It counts" : "They count"} at the booked price before GST, which may differ from what was actually paid.
+        </Alert>
+      )}
 
       <div>
         <div className="grid gap-2 md:grid-cols-3">
@@ -128,7 +171,7 @@ export function ReportView({ report, today, openHours }: { report: Report; today
             label="Revenue"
             value={<Money paise={s.revenuePaise} />}
             delta={delta({ measure: (x) => x.revenuePaise, kind: "change" })}
-            hint={s.upcomingPaise > 0 ? `+ ${formatINR(s.upcomingPaise)} still to come` : "Bookings marked done"}
+            hint={s.upcomingPaise > 0 ? `+ ${formatINR(s.upcomingPaise)} still to come · before GST` : "Visits done, before GST"}
           >
             <Sparkline values={report.trend.map((p) => p.revenuePaise + p.upcomingPaise)} />
           </KpiCard>
@@ -179,7 +222,7 @@ export function ReportView({ report, today, openHours }: { report: Report; today
           <div className="grid gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Panel
               title="Revenue over time"
-              description={`Per ${report.bucket}. Service value of bookings marked done; counter payments aren't recorded separately.`}
+              description={`Per ${report.bucket}. What the bills for visits marked done came to before GST, without tips.`}
             >
               <RevenueChart points={report.trend} previous={report.previousTrend} bucket={report.bucket} today={today} />
             </Panel>
@@ -207,7 +250,7 @@ export function ReportView({ report, today, openHours }: { report: Report; today
             </Panel>
             <Panel title="At a glance" className="md:col-span-2 xl:col-span-1">
               <ul className="divide-y divide-line">
-                {GLANCE.map((m) => (
+                {[...GLANCE, ...(s.takings ? TAKINGS : [])].map((m) => (
                   <li key={m.label} className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
                     <div className="min-w-0">
                       <p className="text-[13px]">{m.label}</p>
@@ -601,7 +644,7 @@ function ArtistsTable({ report }: { report: Report }) {
   const maxRevenue = Math.max(1, ...report.artists.map((a) => a.revenuePaise));
   return (
     <div className="thin-scroll overflow-x-auto">
-      <table className="w-full min-w-[680px] text-[13px]">
+      <table className="w-full min-w-[740px] text-[13px]">
         <thead className="text-left text-xs text-muted">
           <tr>
             <th className={TH}>Artist</th>
@@ -610,6 +653,7 @@ function ArtistsTable({ report }: { report: Report }) {
             <th className={cn(TH, "text-right")}>Avg bill</th>
             <th className={cn(TH, "pl-6")}>Utilisation</th>
             <th className={cn(TH, "text-right")}>No-show</th>
+            <th className={cn(TH, "text-right")}>Tips</th>
             <th className={cn(TH, "text-right")}>Clients</th>
           </tr>
         </thead>
@@ -633,6 +677,7 @@ function ArtistsTable({ report }: { report: Report }) {
                   <MiniBar share={util} label={formatPercent(util)} />
                 </td>
                 <td className="py-2 text-right">{formatPercent(ratio(a.noShows, a.completed + a.noShows))}</td>
+                <td className="py-2 text-right">{a.tipsPaise ? formatINR(a.tipsPaise) : "–"}</td>
                 <td className="py-2 text-right">{a.clients}</td>
               </tr>
             );

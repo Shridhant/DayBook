@@ -11,6 +11,14 @@ import { testSql } from "../helpers/test-db";
 const tag = `rep${Date.now().toString(36)}`;
 const NOW = new Date("2021-06-01T06:30:00Z");
 const ids: Record<string, string> = {};
+let savedSettings: { gst_mode: string; prices_include_gst: boolean; billing_since: string };
+const NO_TAKINGS = { upiPaise: 0, cashPaise: 0, cardPaise: 0, onlinePaise: 0, discountPaise: 0, gstPaise: 0, tipsPaise: 0 };
+
+/** Report values are before GST; most tests run as a salon not registered for GST, so prices are values. */
+async function setGst(mode: "none" | "regular", billingSince?: string) {
+  await testSql`update settings set gst_mode = ${mode}, prices_include_gst = true
+                ${billingSince ? testSql`, billing_since = ${billingSince}` : testSql``}`;
+}
 
 const at = (date: string, time: string) => `${date} ${time}+05:30`;
 
@@ -59,6 +67,8 @@ const filters = (f: Partial<ReportFilters> = {}): ReportFilters => ({
 });
 
 beforeAll(async () => {
+  [savedSettings] = await testSql<typeof savedSettings[]>`select gst_mode, prices_include_gst, to_char(billing_since, 'YYYY-MM-DD') as billing_since from settings`;
+  await setGst("none");
   const [catA] = await testSql`insert into service_categories (name, slug) values ('Rep A', ${`${tag}-a`}) returning id`;
   const [catB] = await testSql`insert into service_categories (name, slug) values ('Rep B', ${`${tag}-b`}) returning id`;
   const [gel] = await testSql`
@@ -98,11 +108,14 @@ afterAll(async () => {
   const bookings = await testSql<{ id: string }[]>`select id from bookings where staff_id = ${ids.staff}`;
   if (bookings.length) {
     const list = testSql(bookings.map((b) => b.id));
+    await testSql`delete from bills where booking_id in ${list}`;
     await testSql`delete from payments where booking_id in ${list}`;
     await testSql`delete from booking_items where booking_id in ${list}`;
     await testSql`delete from bookings where id in ${list}`;
   }
   await testSql`delete from customers where phone like '840001100%'`;
+  await testSql`update settings set gst_mode = ${savedSettings.gst_mode}, prices_include_gst = ${savedSettings.prices_include_gst},
+                billing_since = ${savedSettings.billing_since}`;
   await testSql`delete from salon_closures where reason = ${tag}`;
   await testSql`delete from staff where id = ${ids.staff}`;
   await testSql`delete from services where slug like ${`${tag}%`}`;
@@ -117,6 +130,8 @@ describe("report summary", () => {
       revenuePaise: 250000, // ₹1,000 gel + ₹1,500 gel and art
       upcomingPaise: 0,
       unmarked: 1, // the past confirmed booking nobody marked
+      unbilled: 0, // visits before billing began aren't flagged
+      takings: NO_TAKINGS,
       bookings: 4, // cancelled not counted
       completed: 2,
       noShows: 1,
@@ -186,7 +201,10 @@ describe("report breakdowns", () => {
       [ids.catB, 2, 50000],
     ]);
     expect(r.artists).toEqual([
-      { id: ids.staff, name: "Rep Artist", photoPath: null, bookings: 4, completed: 2, noShows: 1, revenuePaise: 250000, bookedMinutes: 240, capacityMinutes: 840, clients: 2 },
+      {
+        id: ids.staff, name: "Rep Artist", photoPath: null, bookings: 4, completed: 2, noShows: 1,
+        revenuePaise: 250000, tipsPaise: 0, bookedMinutes: 240, capacityMinutes: 840, clients: 2,
+      },
     ]);
     // The dotted comparison line covers the period just before, bucketed the same way.
     expect(r.previousTrend?.length).toBeGreaterThan(0);
@@ -201,5 +219,68 @@ describe("report breakdowns", () => {
     ]);
     // c1: two visits, last on 1 March (> 45 days before NOW). c3 has a booking coming up.
     expect(r.winBack.map((c) => [c.id, c.visits, c.favourite])).toEqual([[ids.c1, 2, "Rep gel"]]);
+  });
+});
+
+describe("reports with bills and GST", () => {
+  /** A ₹1,000 gel bill for c1's visit on 1 March: 10% off, GST inside, ₹50 tip, ₹300 paid online and the rest by UPI. */
+  async function billC1() {
+    const [booking] = await testSql<{ id: string }[]>`
+      select id from bookings where customer_id = ${ids.c1} and staff_id = ${ids.staff} and status = 'completed' and starts_at = ${at("2021-03-01", "10:00")}`;
+    const [bill] = await testSql<{ id: string }[]>`
+      insert into bills (booking_id, customer_id, number, fy, seq, gst_mode, sac_code, prices_include_gst, gst_rate_percent,
+                         subtotal_paise, discount_paise, discount_reason, taxable_paise, cgst_paise, sgst_paise, round_off_paise,
+                         total_paise, tip_paise, tip_staff_id, closed_at)
+      values (${booking.id}, ${ids.c1}, ${`R${tag}`.slice(0, 16)}, 2020, 990001, 'regular', '999722', true, 18,
+              100000, 10000, 'Regular', 76271, 6865, 6864, 0, 90000, 5000, ${ids.staff}, ${at("2021-03-01", "11:00")})
+      returning id`;
+    await testSql`
+      insert into bill_items (bill_id, position, service_id, staff_id, name, price_paise, discount_paise, taxable_paise, tax_paise)
+      values (${bill.id}, 0, ${ids.gel}, ${ids.staff}, 'Rep gel', 100000, 10000, 76271, 13729)`;
+    await testSql`insert into bill_payments (bill_id, method, amount_paise) values (${bill.id}, 'online', 30000), (${bill.id}, 'upi', 65000)`;
+    return bill.id;
+  }
+
+  it("values unbilled visits at their booked price without GST when prices include it", async () => {
+    await setGst("regular");
+    try {
+      const r = await getReport(filters(), NOW);
+      // ₹1,000 → ₹847.46 and ₹1,500 → ₹1,271.19 before 18% GST.
+      expect(r.summary.revenuePaise).toBe(84746 + 127119);
+      expect(r.services.map((s) => [s.id, s.revenuePaise])).toEqual([
+        [ids.gel, 84746 + 84746],
+        [ids.art, 42373],
+      ]);
+    } finally {
+      await setGst("none");
+    }
+  });
+
+  it("uses the bill when there is one: value before GST after discount, takings, GST and tips", async () => {
+    await setGst("regular", "2021-01-01");
+    const billId = await billC1();
+    try {
+      const r = await getReport(filters(), NOW);
+      expect(r.summary.revenuePaise).toBe(76271 + 127119);
+      expect(r.summary.unbilled).toBe(1); // c2's visit, marked done without a bill
+      expect(r.summary.takings).toEqual({ upiPaise: 65000, cashPaise: 0, cardPaise: 0, onlinePaise: 30000, discountPaise: 10000, gstPaise: 13729, tipsPaise: 5000 });
+      expect(r.trend[0].revenuePaise).toBe(76271);
+      expect(r.services.find((s) => s.id === ids.gel)?.revenuePaise).toBe(76271 + 84746);
+      expect(r.artists[0].tipsPaise).toBe(5000);
+
+      // Bill-wide figures can't be split by category.
+      const gel = await getReport(filters({ categoryId: ids.catA }), NOW);
+      expect(gel.summary.takings).toBeNull();
+      expect(gel.summary.revenuePaise).toBe(76271 + 84746);
+
+      // A voided bill no longer counts: the visit falls back to its booked price.
+      await testSql`update bills set status = 'void', voided_at = now(), void_reason = 'test' where id = ${billId}`;
+      const voided = await getReport(filters(), NOW);
+      expect(voided.summary.revenuePaise).toBe(84746 + 127119);
+      expect(voided.summary.unbilled).toBe(2);
+    } finally {
+      await testSql`delete from bills where id = ${billId}`;
+      await setGst("none", savedSettings.billing_since);
+    }
   });
 });

@@ -1,4 +1,6 @@
 import "server-only";
+import { GST_RATE_PERCENT } from "@/lib/billing";
+import type { PendingQuery, Row } from "postgres";
 import { sql } from "@/lib/db";
 import {
   bucketKeys,
@@ -15,12 +17,15 @@ import { istDayRange, istToday, type DateKey } from "@/lib/time";
  * Owner reports (AGENTS.md §14, phase 3). Read-only aggregates over bookings, items, payments and
  * shifts. A booking belongs to the period its appointment *starts* in (IST), not when it was made.
  *
- * Money definitions, shown to the owner on the page:
- * - revenue = service value of bookings marked done (price snapshots, so later price changes
- *   don't rewrite history). Money taken at the counter isn't recorded in Daybook.
- * - still to come = confirmed bookings that haven't started yet.
+ * Money definitions, shown to the owner on the page. All values are before GST:
+ * - revenue = what the bills for visits marked done came to before GST (after discounts, without
+ *   tips). A visit marked done but not billed (before billing began, or its bill voided) counts at
+ *   its booked price (snapshots) with GST taken out per today's settings.
+ * - still to come = confirmed bookings that haven't started yet, valued the same way.
  * - collected online = booking amounts captured by Razorpay minus refunds.
- * With a category filter, values count only that category's services.
+ * - taken at the counter, discounts, GST and tips come from the bills themselves.
+ * With a category filter, values count only that category's services, and the bill-wide figures
+ * (takings, tips) aren't shown.
  */
 
 export type ReportFilters = DateRange & {
@@ -29,11 +34,26 @@ export type ReportFilters = DateRange & {
   source: ReportSource | null;
 };
 
+/** From the bills of visits in the period; null with a category filter (they're bill-wide). */
+export type ReportTakings = {
+  upiPaise: number;
+  cashPaise: number;
+  cardPaise: number;
+  /** Booking amounts paid online and applied to these bills. */
+  onlinePaise: number;
+  discountPaise: number;
+  gstPaise: number;
+  tipsPaise: number;
+};
+
 export type ReportSummary = {
   revenuePaise: number;
   upcomingPaise: number;
   /** Past confirmed bookings nobody marked done or no-show. */
   unmarked: number;
+  /** Visits marked done since billing began that have no bill: their value is estimated. */
+  unbilled: number;
+  takings: ReportTakings | null;
   bookings: number;
   completed: number;
   noShows: number;
@@ -62,6 +82,7 @@ export type ArtistRow = {
   completed: number;
   noShows: number;
   revenuePaise: number;
+  tipsPaise: number;
   bookedMinutes: number;
   capacityMinutes: number;
   clients: number;
@@ -99,28 +120,65 @@ function bounds(range: DateRange) {
   return { start: istDayRange(range.from).start, end: istDayRange(range.to).end };
 }
 
-/** Bookings in scope with their value; the base of every report query. */
+/**
+ * A booked price with GST taken out, when menu prices include it (today's settings): the value of
+ * a visit that has no bill.
+ */
+function exGst(paise: PendingQuery<Row[]>) {
+  const divisor = 100 + GST_RATE_PERCENT;
+  return sql`(case when (select gst_mode = 'regular' and prices_include_gst from settings)
+                then round((${paise}) * 100.0 / ${divisor}) else (${paise}) end)`;
+}
+
+/**
+ * Bookings in scope with their value before GST (see the header) and their closed bill, if any;
+ * the base of every report query.
+ */
 function scoped(f: ReportFilters, range: DateRange) {
   const { start, end } = bounds(range);
+  const billed = f.categoryId
+    ? sql`(select coalesce(sum(bi.taxable_paise), 0) from bill_items bi join services s on s.id = bi.service_id
+           where bi.bill_id = bl.id and s.category_id = ${f.categoryId})`
+    : sql`bl.taxable_paise`;
+  const booked = f.categoryId
+    ? sql`(select coalesce(sum(i.price_snapshot_paise), 0) from booking_items i join services s on s.id = i.service_id
+           where i.booking_id = b.id and s.category_id = ${f.categoryId})`
+    : sql`b.total_paise`;
   return sql`
-    select b.id, b.customer_id, b.staff_id, b.status, b.source, b.starts_at, b.ends_at, b.created_at,
-      ${
-        f.categoryId
-          ? sql`(select coalesce(sum(i.price_snapshot_paise), 0) from booking_items i join services s on s.id = i.service_id
-                 where i.booking_id = b.id and s.category_id = ${f.categoryId})`
-          : sql`b.total_paise`
-      }::float8 as value
+    select b.id, b.customer_id, b.staff_id, b.status, b.source, b.starts_at, b.ends_at, b.created_at, bl.id as bill_id,
+      (case when bl.id is not null then ${billed} else ${exGst(booked)} end)::float8 as value
     from bookings b
+    left join bills bl on bl.booking_id = b.id and bl.status = 'closed'
     where b.starts_at >= ${start} and b.starts_at < ${end}
       and b.status in ('confirmed', 'completed', 'no_show', 'cancelled')
       ${f.staffId ? sql`and b.staff_id = ${f.staffId}` : sql``}
       ${f.source ? sql`and b.source = ${f.source}` : sql``}
       ${
         f.categoryId
-          ? sql`and exists (select 1 from booking_items i join services s on s.id = i.service_id
-                            where i.booking_id = b.id and s.category_id = ${f.categoryId})`
+          ? sql`and (exists (select 1 from booking_items i join services s on s.id = i.service_id
+                             where i.booking_id = b.id and s.category_id = ${f.categoryId})
+                  or exists (select 1 from bill_items bi join services s on s.id = bi.service_id
+                             where bi.bill_id = bl.id and s.category_id = ${f.categoryId}))`
           : sql``
       }`;
+}
+
+/**
+ * Each service line in scope with its value before GST: the bill's lines for billed visits
+ * (including services added at the counter), the booked items for the rest.
+ */
+function scopedItems(f: ReportFilters) {
+  return sql`
+    b as (${scoped(f, f)}),
+    items as (
+      select b.id as booking_id, b.status, bi.service_id, bi.taxable_paise::float8 as value
+      from b join bill_items bi on bi.bill_id = b.bill_id
+      where bi.service_id is not null
+      union all
+      select b.id, b.status, i.service_id, ${exGst(sql`i.price_snapshot_paise`)}::float8
+      from b join booking_items i on i.booking_id = b.id
+      where b.bill_id is null and i.service_id is not null
+    )`;
 }
 
 async function summaryFor(f: ReportFilters, range: DateRange, now: Date): Promise<ReportSummary> {
@@ -130,6 +188,7 @@ async function summaryFor(f: ReportFilters, range: DateRange, now: Date): Promis
       revenue: number;
       upcoming: number;
       unmarked: number;
+      unbilled: number;
       bookings: number;
       completed: number;
       no_shows: number;
@@ -158,6 +217,8 @@ async function summaryFor(f: ReportFilters, range: DateRange, now: Date): Promis
       coalesce(sum(b.value) filter (where b.status = 'completed'), 0)::float8 as revenue,
       coalesce(sum(b.value) filter (where b.status = 'confirmed' and b.starts_at >= ${now}), 0)::float8 as upcoming,
       count(*) filter (where b.status = 'confirmed' and b.ends_at < ${now})::int as unmarked,
+      count(*) filter (where b.status = 'completed' and b.bill_id is null
+                       and b.starts_at >= ((select billing_since from settings)::timestamp at time zone 'Asia/Kolkata'))::int as unbilled,
       count(*) filter (where b.status in ${ACTIVE})::int as bookings,
       count(*) filter (where b.status = 'completed')::int as completed,
       count(*) filter (where b.status = 'no_show')::int as no_shows,
@@ -171,11 +232,13 @@ async function summaryFor(f: ReportFilters, range: DateRange, now: Date): Promis
     from b
     left join pay on pay.booking_id = b.id
     left join firsts f on f.customer_id = b.customer_id`;
-  const capacity = await capacityByArtist(f, range);
+  const [capacity, takings] = await Promise.all([capacityByArtist(f, range), f.categoryId ? null : takingsFor(f, range)]);
   return {
     revenuePaise: row.revenue,
     upcomingPaise: row.upcoming,
     unmarked: row.unmarked,
+    unbilled: row.unbilled,
+    takings,
     bookings: row.bookings,
     completed: row.completed,
     noShows: row.no_shows,
@@ -187,6 +250,31 @@ async function summaryFor(f: ReportFilters, range: DateRange, now: Date): Promis
     keptFromNoShowsPaise: row.kept,
     bookedMinutes: Math.round(row.booked_minutes),
     capacityMinutes: [...capacity.values()].reduce((s, m) => s + m, 0),
+  };
+}
+
+/** How the period's bills were paid, and their discounts, GST and tips. */
+async function takingsFor(f: ReportFilters, range: DateRange): Promise<ReportTakings> {
+  const [row] = await sql<{ upi: number; cash: number; card: number; online: number; discount: number; gst: number; tips: number }[]>`
+    with b as (${scoped(f, range)}),
+    bl as (select bills.* from bills join b on b.bill_id = bills.id),
+    pay as (select p.method, sum(p.amount_paise) as amount from bill_payments p join bl on bl.id = p.bill_id group by p.method)
+    select
+      coalesce((select amount from pay where method = 'upi'), 0)::float8 as upi,
+      coalesce((select amount from pay where method = 'cash'), 0)::float8 as cash,
+      coalesce((select amount from pay where method = 'card'), 0)::float8 as card,
+      coalesce((select amount from pay where method = 'online'), 0)::float8 as online,
+      coalesce((select sum(discount_paise) from bl), 0)::float8 as discount,
+      coalesce((select sum(cgst_paise + sgst_paise) from bl), 0)::float8 as gst,
+      coalesce((select sum(tip_paise) from bl), 0)::float8 as tips`;
+  return {
+    upiPaise: row.upi,
+    cashPaise: row.cash,
+    cardPaise: row.card,
+    onlinePaise: row.online,
+    discountPaise: row.discount,
+    gstPaise: row.gst,
+    tipsPaise: row.tips,
   };
 }
 
@@ -276,33 +364,31 @@ async function heatmapFor(f: ReportFilters): Promise<HeatCell[]> {
 
 async function servicesFor(f: ReportFilters): Promise<ServiceRow[]> {
   return sql<ServiceRow[]>`
-    with b as (${scoped(f, f)})
+    with ${scopedItems(f)}
     select s.id, s.name, c.name as category,
-      count(*) filter (where b.status in ${ACTIVE})::int as bookings,
-      coalesce(sum(i.price_snapshot_paise) filter (where b.status = 'completed'), 0)::float8 as "revenuePaise"
-    from b
-    join booking_items i on i.booking_id = b.id
-    join services s on s.id = i.service_id
+      count(distinct items.booking_id) filter (where items.status in ${ACTIVE})::int as bookings,
+      coalesce(sum(items.value) filter (where items.status = 'completed'), 0)::float8 as "revenuePaise"
+    from items
+    join services s on s.id = items.service_id
     join service_categories c on c.id = s.category_id
     ${f.categoryId ? sql`where s.category_id = ${f.categoryId}` : sql``}
     group by s.id, s.name, c.name
-    having count(*) filter (where b.status in ${ACTIVE}) > 0
+    having count(*) filter (where items.status in ${ACTIVE}) > 0
     order by "revenuePaise" desc, bookings desc, s.name`;
 }
 
 async function categoriesFor(f: ReportFilters): Promise<CategoryRow[]> {
   return sql<CategoryRow[]>`
-    with b as (${scoped(f, f)})
+    with ${scopedItems(f)}
     select c.id, c.name,
-      count(distinct b.id) filter (where b.status in ${ACTIVE})::int as bookings,
-      coalesce(sum(i.price_snapshot_paise) filter (where b.status = 'completed'), 0)::float8 as "revenuePaise"
-    from b
-    join booking_items i on i.booking_id = b.id
-    join services s on s.id = i.service_id
+      count(distinct items.booking_id) filter (where items.status in ${ACTIVE})::int as bookings,
+      coalesce(sum(items.value) filter (where items.status = 'completed'), 0)::float8 as "revenuePaise"
+    from items
+    join services s on s.id = items.service_id
     join service_categories c on c.id = s.category_id
     ${f.categoryId ? sql`where s.category_id = ${f.categoryId}` : sql``}
     group by c.id, c.name, c.sort_order
-    having count(distinct b.id) filter (where b.status in ${ACTIVE}) > 0
+    having count(distinct items.booking_id) filter (where items.status in ${ACTIVE}) > 0
     order by "revenuePaise" desc, c.sort_order`;
 }
 
@@ -324,6 +410,7 @@ async function artistsFor(f: ReportFilters): Promise<ArtistRow[]> {
       order by revenue desc, st.sort_order`,
     capacityByArtist(f, f),
   ]);
+  const tips = await tipsByArtist(f);
   return rows
     // Former artists only appear for periods they worked in.
     .filter((r) => r.active || r.bookings > 0)
@@ -335,10 +422,22 @@ async function artistsFor(f: ReportFilters): Promise<ArtistRow[]> {
       completed: r.completed,
       noShows: r.no_shows,
       revenuePaise: r.revenue,
+      tipsPaise: tips.get(r.id) ?? 0,
       bookedMinutes: Math.round(r.minutes),
       capacityMinutes: capacity.get(r.id) ?? 0,
       clients: r.clients,
     }));
+}
+
+/** Tips on the period's bills, by the artist they went to. */
+async function tipsByArtist(f: ReportFilters): Promise<Map<string, number>> {
+  const rows = await sql<{ staff_id: string; tips: number }[]>`
+    with b as (${scoped(f, f)})
+    select bl.tip_staff_id as staff_id, sum(bl.tip_paise)::float8 as tips
+    from b join bills bl on bl.id = b.bill_id
+    where bl.tip_paise > 0
+    group by bl.tip_staff_id`;
+  return new Map(rows.map((r) => [r.staff_id, r.tips]));
 }
 
 async function topClientsFor(f: ReportFilters): Promise<ClientRow[]> {

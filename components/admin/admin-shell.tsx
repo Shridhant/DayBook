@@ -23,6 +23,7 @@ import {
   Sun,
   Users,
   Video,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
@@ -68,6 +69,7 @@ const SECTIONS: { title: string | null; items: NavItem[] }[] = [
       { href: "/admin/bookings", label: "Bookings", icon: ListChecks },
       { href: "/admin/bookings/new", label: "New booking", icon: Plus },
       { href: "/admin/customers", label: "Customers", icon: Contact },
+      { href: "/admin/money", label: "Money", icon: Wallet },
       { href: "/admin/reports", label: "Reports", icon: ChartColumn, ownerOnly: true },
     ],
   },
@@ -432,7 +434,7 @@ export function AdminShell({ user, brand, children }: { user: ShellUser; brand: 
 
                 <div className="flex min-w-0 flex-1 flex-col">
                   <DemoBanner admin />
-                  <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
+                  <div data-print-hide className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
                     <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
                       <SheetTrigger asChild>
                         <Button variant="ghost" size="icon" aria-label="Open menu">

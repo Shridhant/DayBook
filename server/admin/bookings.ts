@@ -170,8 +170,10 @@ export type DaySchedule = {
   slotIntervalMin: number;
   staff: ScheduleStaff[];
   bookings: AdminBooking[];
-  /** Online payments captured today (by payment time), net of refunds. */
+  /** Online payments captured that day (by payment time), net of refunds. */
   collectedTodayPaise: number;
+  /** Cash, UPI and card on bills closed that day (not void). */
+  counterTodayPaise: number;
   /** Fingerprint of what's on this day; the calendar polls it to update live (`getScheduleVersion`). */
   version: string;
 };
@@ -200,7 +202,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
   const day = istDayRange(date);
   const weekday = weekdayOf(date);
 
-  const [hours, [closure], staff, shifts, leave, bookings, [collected], [settings], skills, version] = await Promise.all([
+  const [hours, [closure], staff, shifts, leave, bookings, [collected], [counter], [settings], skills, version] = await Promise.all([
     sql<{ opens_at: string; closes_at: string }[]>`select opens_at, closes_at from opening_hours where weekday = ${weekday}`,
     sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures where date = ${date}`,
     // Active staff, plus anyone inactive who still has a booking that day.
@@ -222,6 +224,9 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
     sql<{ total: number }[]>`
       select coalesce(sum(amount_paise - refunded_paise), 0)::int as total from payments
       where status = 'captured' and updated_at >= ${day.start} and updated_at < ${day.end}`,
+    sql<{ total: number }[]>`
+      select coalesce(sum(p.amount_paise), 0)::float8 as total from bill_payments p join bills bl on bl.id = p.bill_id
+      where bl.status = 'closed' and p.method <> 'online' and bl.closed_at >= ${day.start} and bl.closed_at < ${day.end}`,
     sql<{ slot_interval_min: number }[]>`select slot_interval_min from settings`,
     sql<{ staff_id: string; service_id: string }[]>`select staff_id, service_id from staff_services`,
     getScheduleVersion(date),
@@ -248,6 +253,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
     })),
     bookings: bookings.map(toAdminBooking),
     collectedTodayPaise: collected.total,
+    counterTodayPaise: counter.total,
     version,
   };
 }

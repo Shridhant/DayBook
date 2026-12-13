@@ -4,6 +4,7 @@ import { formatRangeLabel, formatTrendLabel } from "@/components/admin/reports/f
 import { ReportFilters } from "@/components/admin/reports/report-filters";
 import { ReportView } from "@/components/admin/reports/report-view";
 import { PRESET_LABEL, REPORT_SOURCES, resolveRange, type ReportSource } from "@/lib/reports";
+import { csvRupees, toCsv } from "@/lib/csv";
 import { site } from "@/lib/site";
 import { istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
@@ -47,7 +48,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
             values={{ preset, ...range, staff: staffId ?? "", category: categoryId ?? "", source: source ?? "" }}
             staff={options.staff}
             categories={options.categories}
-            exportFile={{ name: exportName(range), csv: toCsv(report) }}
+            exportFile={{ name: exportName(range), csv: reportCsv(report) }}
           />
         </div>
         <ReportView report={report} today={today} openHours={options.openHours} />
@@ -61,30 +62,38 @@ function exportName({ from, to }: { from: string; to: string }): string {
   return `${slug}-report-${from}-to-${to}.csv`;
 }
 
-function cell(value: string | number): string {
-  const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-const rupees = (paise: number) => (paise / 100).toFixed(2);
-
-/** The report as a spreadsheet: one row per period, then one per artist. Amounts in rupees. */
-function toCsv(report: Report): string {
+/** The report as a spreadsheet: one row per period, one per artist, then how bills were paid. Amounts in rupees. */
+function reportCsv(report: Report): string {
   const rows: (string | number)[][] = [
-    ["Period", "Revenue (Rs)", "Still to come (Rs)", "Bookings"],
-    ...report.trend.map((p) => [formatTrendLabel(p.key, report.bucket), rupees(p.revenuePaise), rupees(p.upcomingPaise), p.bookings]),
+    ["Period", "Revenue before GST (Rs)", "Still to come (Rs)", "Bookings"],
+    ...report.trend.map((p) => [formatTrendLabel(p.key, report.bucket), csvRupees(p.revenuePaise), csvRupees(p.upcomingPaise), p.bookings]),
     [],
-    ["Artist", "Bookings", "Done", "No-shows", "Revenue (Rs)", "Booked hours", "Shift hours", "Clients"],
+    ["Artist", "Bookings", "Done", "No-shows", "Revenue before GST (Rs)", "Tips (Rs)", "Booked hours", "Shift hours", "Clients"],
     ...report.artists.map((a) => [
       a.name,
       a.bookings,
       a.completed,
       a.noShows,
-      rupees(a.revenuePaise),
+      csvRupees(a.revenuePaise),
+      csvRupees(a.tipsPaise),
       (a.bookedMinutes / 60).toFixed(1),
       (a.capacityMinutes / 60).toFixed(1),
       a.clients,
     ]),
   ];
-  return rows.map((r) => r.map(cell).join(",")).join("\n");
+  const t = report.summary.takings;
+  if (t) {
+    rows.push(
+      [],
+      ["Bills", "Amount (Rs)"],
+      ["UPI", csvRupees(t.upiPaise)],
+      ["Cash", csvRupees(t.cashPaise)],
+      ["Card", csvRupees(t.cardPaise)],
+      ["Paid online and applied", csvRupees(t.onlinePaise)],
+      ["GST", csvRupees(t.gstPaise)],
+      ["Discounts", csvRupees(t.discountPaise)],
+      ["Tips", csvRupees(t.tipsPaise)],
+    );
+  }
+  return toCsv(rows);
 }

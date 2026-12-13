@@ -1,0 +1,245 @@
+import { Banknote, HandCoins, ReceiptText, Wallet } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Code } from "@/components/ui/badge";
+import { EmptyState, Section, Stat } from "@/components/ui/card";
+import { PAYMENT_LABEL, type PaymentMethod } from "@/lib/billing";
+import { TIPS_PAYOUT_LABEL } from "@/lib/drawer";
+import { formatINR } from "@/lib/money";
+import { formatDate, formatInstantTime, toIst, type DateKey } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import type { BillRow, DayMoney, TipsOwed } from "@/server/money";
+import { CloseDayForm, PayTipsButton, RecountButton } from "./money-actions";
+
+/** End of day: what the day's bills took, the cash drawer count, tips and the bills themselves. */
+export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney; today: DateKey; canClose: boolean; tipsOwed: TipsOwed[] | null }) {
+  const isToday = day.date === today;
+  const counterHint = (["upi", "cash", "card"] as const)
+    .filter((m) => day.taken[m] > 0)
+    .map((m) => `${PAYMENT_LABEL[m]} ${formatINR(day.taken[m])}`)
+    .join(" · ");
+
+  return (
+    <div className="space-y-4">
+      {day.notBilled.length > 0 && (
+        <Alert size="app" tone="warning" title={`${day.notBilled.length} visit${day.notBilled.length === 1 ? " hasn't" : "s haven't"} been billed`} className="print:hidden">
+          <ul className="mt-1 space-y-0.5">
+            {day.notBilled.map((n) => (
+              <li key={n.id}>
+                <Link href={`/admin/bookings/${n.id}/checkout`} className="font-medium text-accent-hover underline-offset-2 hover:underline">
+                  {n.customerName}
+                </Link>{" "}
+                · {formatInstantTime(n.startsAt)} with {n.staffName}
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat icon={Banknote} label="Taken at the counter" value={formatINR(day.counterPaise)} hint={counterHint || "No cash, UPI or card yet"} />
+        <Stat
+          icon={ReceiptText}
+          label="Billed"
+          value={formatINR(day.billedPaise)}
+          hint={`${day.bills.length} bill${day.bills.length === 1 ? "" : "s"}${day.taken.online ? ` · ${formatINR(day.taken.online)} paid online earlier` : ""}`}
+        />
+        <Stat icon={HandCoins} label="Tips" value={formatINR(day.tipsPaise)} hint={TIPS_PAYOUT_LABEL[day.tipsPayout]} />
+        <Stat icon={Wallet} label="Paid online" value={formatINR(day.onlineCapturedPaise)} hint={isToday ? "Booking amounts today" : "Booking amounts that day"} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Section icon={Wallet} title="Cash drawer" description={day.close ? "Counted" : canClose ? "Count the cash at closing." : "Not counted yet."} className="mb-0">
+          <Lines>
+            <Line label="Opening float" value={formatINR(day.drawer.floatPaise)} />
+            <Line label="Cash taken on bills" value={`+ ${formatINR(day.drawer.cashTakenPaise)}`} />
+            {day.tipsPayout === "daily" && <Line label="Tips paid to artists" value={`− ${formatINR(day.drawer.tipsPaidOutPaise)}`} />}
+            <Line label="Expected in the drawer" value={formatINR(day.drawer.expectedPaise)} strong />
+          </Lines>
+          {day.drawer.expectedPaise < 0 && (
+            <p className="mt-2 text-xs text-warning">Tips paid by UPI or card are more than the cash in the drawer.</p>
+          )}
+          <div className="mt-4 border-t border-line pt-4">
+            {day.close ? (
+              <ClosedDay close={day.close} date={day.date} canClose={canClose} expectedNow={day.drawer.expectedPaise} />
+            ) : canClose ? (
+              <div data-print-hide>
+                <CloseDayForm date={day.date} expectedPaise={day.drawer.expectedPaise} />
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted">{day.date > today ? "This day hasn't happened yet." : "Nobody counted the drawer this day."}</p>
+            )}
+          </div>
+        </Section>
+
+        <Section icon={ReceiptText} title="Taken by method" className="mb-0">
+          <Lines>
+            {(["upi", "cash", "card", "online"] as PaymentMethod[]).map((m) => (
+              <Line key={m} label={m === "online" ? "Paid online earlier" : PAYMENT_LABEL[m]} value={formatINR(day.taken[m])} muted={day.taken[m] === 0} />
+            ))}
+            <Line label="Bills plus tips" value={formatINR(day.billedPaise + day.tipsPaise)} strong />
+          </Lines>
+          <Lines className="mt-4 border-t border-line pt-3">
+            <Line label="Value before GST" value={formatINR(day.taxablePaise)} />
+            <Line label="GST on the bills" value={formatINR(day.gstPaise)} muted={day.gstPaise === 0} />
+            <Line label="Discounts given" value={formatINR(day.discountPaise)} muted={day.discountPaise === 0} />
+          </Lines>
+          {day.tips.length > 0 && (
+            <>
+              <h3 className="mt-4 border-t border-line pt-3 text-xs font-medium text-muted">Tips by artist</h3>
+              <Lines className="mt-1">
+                {day.tips.map((t) => (
+                  <Line key={t.staffId} label={t.name} value={formatINR(t.tipsPaise)} />
+                ))}
+              </Lines>
+            </>
+          )}
+        </Section>
+      </div>
+
+      {tipsOwed && (
+        <Section icon={HandCoins} title="Tips owed" description="Tips are paid later. Everything since each artist was last paid." className="mb-0">
+          {tipsOwed.length === 0 ? (
+            <p className="text-[13px] text-muted">No tips owed.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {tipsOwed.map((t) => (
+                <li key={t.staffId} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-medium">{t.name}</span>
+                    <span className="block text-xs text-muted">{t.since ? `Since ${formatDate(toIst(t.since).date)}` : "Never paid out"}</span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    <span className="text-[13px] font-semibold tabular-nums">{formatINR(t.owedPaise)}</span>
+                    <span data-print-hide>
+                      <PayTipsButton staffId={t.staffId} name={t.name} owedPaise={t.owedPaise} />
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      )}
+
+      <section>
+        <h2 className="mb-2 text-[14px] font-semibold">Bills</h2>
+        {day.bills.length === 0 ? (
+          <EmptyState icon={ReceiptText} title="No bills">
+            {isToday ? "Bills appear here as visits are checked out." : "Nothing was billed this day."}
+          </EmptyState>
+        ) : (
+          <BillsTable rows={day.bills} timeOnly />
+        )}
+      </section>
+
+      {day.voided.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-[14px] font-semibold">Voided</h2>
+          <BillsTable rows={day.voided} timeOnly />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ClosedDay({ close, date, canClose, expectedNow }: { close: NonNullable<DayMoney["close"]>; date: DateKey; canClose: boolean; expectedNow: number }) {
+  const diff = close.overShortPaise;
+  return (
+    <div className="space-y-2">
+      <Lines>
+        <Line label="Counted" value={formatINR(close.countedPaise)} strong />
+        <Line
+          label={diff === 0 ? "Difference" : diff > 0 ? "Over" : "Short"}
+          value={<span className={cn(diff === 0 ? "text-success" : "text-warning")}>{diff === 0 ? "None" : formatINR(Math.abs(diff))}</span>}
+        />
+      </Lines>
+      {close.note && <p className="rounded-lg bg-hover px-3 py-2 text-[13px]">{close.note}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted">
+          {close.closedByName ?? "Someone"} at {formatInstantTime(close.closedAt)}
+          {close.expectedPaise !== expectedNow && ` · bills changed since: ${formatINR(expectedNow)} expected now`}
+        </p>
+        {canClose && (
+          <span data-print-hide>
+            <RecountButton date={date} expectedPaise={expectedNow} initial={{ countedPaise: close.countedPaise, note: close.note }} />
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Lines({ children, className }: { children: ReactNode; className?: string }) {
+  return <dl className={cn("space-y-1.5 text-[13px]", className)}>{children}</dl>;
+}
+
+function Line({ label, value, strong, muted }: { label: ReactNode; value: ReactNode; strong?: boolean; muted?: boolean }) {
+  return (
+    <div className={cn("flex items-baseline justify-between gap-3", strong && "font-semibold", muted && "text-muted")}>
+      <dt>{label}</dt>
+      <dd className="tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
+/** Bills as a table: number, customer, how it was paid, total and tip. `timeOnly` for a single day. */
+export function BillsTable({ rows, timeOnly }: { rows: BillRow[]; timeOnly?: boolean }) {
+  return (
+    <div className="card thin-scroll overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr>
+            <th className="th">{timeOnly ? "Time" : "Date"}</th>
+            <th className="th">Bill</th>
+            <th className="th">Customer</th>
+            <th className="th">Paid by</th>
+            <th className="th text-right">Total</th>
+            <th className="th text-right">Tip</th>
+            <th className="th print:hidden">
+              <span className="sr-only">Receipt</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((b) => (
+            <tr key={b.id} className={cn(b.status === "void" && "text-muted")}>
+              <td className="td whitespace-nowrap tabular-nums">
+                {timeOnly ? formatInstantTime(b.closedAt) : `${formatDate(toIst(b.closedAt).date)}, ${formatInstantTime(b.closedAt)}`}
+              </td>
+              <td className="td whitespace-nowrap">
+                <Code className={cn(b.status === "void" && "line-through")}>{b.number}</Code>
+                {b.status === "void" && b.voidReason && <span className="block max-w-48 truncate text-xs">{b.voidReason}</span>}
+              </td>
+              <td className="td min-w-32">
+                <Link href={`/admin/customers/${b.customerId}`} className="font-medium hover:underline">
+                  {b.customerName}
+                </Link>
+              </td>
+              <td className="td whitespace-nowrap text-[13px]">
+                {b.payments.map((p) => `${PAYMENT_LABEL[p.method]} ${formatINR(p.amountPaise)}`).join(" · ") || "–"}
+              </td>
+              <td className="td text-right tabular-nums">{formatINR(b.totalPaise)}</td>
+              <td className="td text-right whitespace-nowrap tabular-nums">
+                {b.tipPaise > 0 ? (
+                  <>
+                    {formatINR(b.tipPaise)}
+                    {b.tipStaffName && <span className="block text-xs text-muted">{b.tipStaffName}</span>}
+                  </>
+                ) : (
+                  "–"
+                )}
+              </td>
+              <td className="td text-right print:hidden">
+                <a href={b.receiptPath} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-accent-hover hover:underline">
+                  Receipt
+                </a>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

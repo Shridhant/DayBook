@@ -8,11 +8,14 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { OptionCard } from "@/components/ui/choice";
 import { Switch } from "@/components/ui/toggle";
 import { billNumber, GST_MODE_LABEL, GST_MODES, GST_RATE_PERCENT, GSTIN_PATTERN, type GstMode } from "@/lib/billing";
+import { TIPS_PAYOUT_HINT, TIPS_PAYOUT_LABEL, TIPS_PAYOUTS } from "@/lib/drawer";
+import { formatINR, rupeesToPaise } from "@/lib/money";
 import type { BillingSettings } from "@/server/billing";
+import type { MoneySettings } from "@/server/money";
 import { adminFetch, useMutation } from "./admin-kit";
 import { EditDialog, Row, Rows } from "./settings-form";
 
-type Panel = "gst" | "details" | "numbers" | "discount";
+type Panel = "gst" | "details" | "numbers" | "discount" | "drawer";
 
 const MODE_HINT: Record<GstMode, string> = {
   regular: `Tax invoice with ${GST_RATE_PERCENT}% GST (CGST + SGST)`,
@@ -21,7 +24,7 @@ const MODE_HINT: Record<GstMode, string> = {
 };
 
 /** Owner only: how bills at the counter are made (Settings → Billing and GST). `fy`: this financial year, for examples. */
-export function BillingSettingsSection({ settings, fy }: { settings: BillingSettings; fy: number }) {
+export function BillingSettingsSection({ settings, drawer, fy }: { settings: BillingSettings; drawer: MoneySettings; fy: number }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [session, setSession] = useState(0);
   const open = (p: Panel) => {
@@ -53,6 +56,12 @@ export function BillingSettingsSection({ settings, fy }: { settings: BillingSett
           <Row label="Name and address" hint="Printed on every bill" value={settings.legalName || "The salon's name"} onClick={() => open("details")} />
           <Row label="Bill numbers" hint="Restart every April" value={<span className="font-mono text-[12px]">{billNumber(settings.invoicePrefix, fy, 1)}</span>} onClick={() => open("numbers")} />
           <Row label="Front desk discounts" hint="The owner can give any discount" value={`Up to ${settings.frontDeskMaxDiscountPercent}%`} onClick={() => open("discount")} />
+          <Row
+            label="Cash drawer"
+            hint={`Tips ${TIPS_PAYOUT_LABEL[drawer.tipsPayout].toLowerCase()}`}
+            value={drawer.cashFloatPaise ? `${formatINR(drawer.cashFloatPaise)} float` : "No float"}
+            onClick={() => open("drawer")}
+          />
         </Rows>
       </Section>
 
@@ -67,6 +76,9 @@ export function BillingSettingsSection({ settings, fy }: { settings: BillingSett
       </Dialog>
       <Dialog {...dialog("discount")}>
         <DiscountDialog key={session} settings={settings} onDone={done} />
+      </Dialog>
+      <Dialog {...dialog("drawer")}>
+        <DrawerDialog key={session} drawer={drawer} onDone={done} />
       </Dialog>
     </>
   );
@@ -212,6 +224,42 @@ function DiscountDialog({ settings, onDone }: DialogProps) {
       <Field label="Up to" hint="0 means only the owner can give discounts" error={ok ? undefined : "A whole number from 0 to 100"}>
         <Input prefix="%" type="number" inputMode="numeric" min={0} max={100} value={percent} onChange={(e) => setPercent(e.target.value)} />
       </Field>
+    </EditDialog>
+  );
+}
+
+function DrawerDialog({ drawer, onDone }: { drawer: MoneySettings; onDone: () => void }) {
+  const { run, busy } = useMutation();
+  const [payout, setPayout] = useState(drawer.tipsPayout);
+  const [float, setFloat] = useState(String(drawer.cashFloatPaise / 100));
+  const floatPaise = float.trim() === "" ? 0 : rupeesToPaise(float);
+  const ok = floatPaise !== null && floatPaise <= 10_000_000;
+  return (
+    <EditDialog
+      title="Cash drawer"
+      description="Used when the front desk counts the drawer at closing (Money → End of day)."
+      busy={busy}
+      canSave={ok}
+      onSave={async () => {
+        const body = { tipsPayout: payout, cashFloat: (floatPaise ?? 0) / 100 };
+        if (await run(() => adminFetch("/api/admin/settings/drawer", { method: "PUT", body }), "Cash drawer saved")) onDone();
+      }}
+      onDone={onDone}
+    >
+      <Field label="Opening float" hint="Change left in the drawer at the start of each day" error={ok ? undefined : "Enter an amount up to ₹1,00,000"}>
+        <Input prefix="₹" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} />
+      </Field>
+      <div className="grid gap-2" role="group" aria-label="How tips are paid">
+        <p className="text-[13px] font-medium">Tips</p>
+        {TIPS_PAYOUTS.map((p) => (
+          <OptionCard key={p} selected={payout === p} onClick={() => setPayout(p)}>
+            <span>
+              <span className="block font-medium">{TIPS_PAYOUT_LABEL[p]}</span>
+              <span className="block text-xs text-muted">{TIPS_PAYOUT_HINT[p]}</span>
+            </span>
+          </OptionCard>
+        ))}
+      </div>
     </EditDialog>
   );
 }

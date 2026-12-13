@@ -57,7 +57,18 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
             hint={toBill ? `${toBill} done, not billed yet` : "Confirmed and not yet billed"}
           />
           {date === today ? (
-            <Stat icon={ReceiptText} label="Collected online today" value={formatINR(schedule.collectedTodayPaise)} hint={refundsDue ? `${refundsDue} refund due` : "No refunds due"} />
+            <Link href="/admin/money" className="rounded-xl outline-none transition-colors hover:bg-hover/50 focus-visible:ring-3 focus-visible:ring-accent/25">
+              <Stat
+                icon={ReceiptText}
+                label="Taken today"
+                value={formatINR(schedule.collectedTodayPaise + schedule.counterTodayPaise)}
+                hint={
+                  refundsDue
+                    ? `${refundsDue} refund due`
+                    : `${formatINR(schedule.counterTodayPaise)} at the counter · ${formatINR(schedule.collectedTodayPaise)} online`
+                }
+              />
+            </Link>
           ) : (
             <Stat icon={ReceiptText} label="Refunds due" value={refundsDue} hint="Paid online, then cancelled" />
           )}

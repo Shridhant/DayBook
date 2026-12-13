@@ -3,6 +3,7 @@ import { z } from "zod";
 import { STAFF_ROLES } from "@/lib/auth-schema";
 import { COUNTER_METHODS, GST_MODES, GSTIN_PATTERN } from "@/lib/billing";
 import { STAFF_ACTIONS } from "@/lib/booking-status";
+import { TIPS_PAYOUTS } from "@/lib/drawer";
 import { isDateKey } from "@/lib/time";
 import { rupeesSchema } from "./http";
 
@@ -195,3 +196,17 @@ export const billingSettingsSchema = z.object({
     .regex(/^[A-Z0-9]{1,5}$/, "1–5 letters or digits"),
   frontDeskMaxDiscountPercent: z.number().int().min(0).max(100),
 });
+
+export const drawerSettingsSchema = z.object({
+  tipsPayout: z.enum(TIPS_PAYOUTS),
+  cashFloat: rupeesSchema.refine((p) => p <= 10_000_000, "That's more than ₹1,00,000"),
+});
+
+export const closeDaySchema = z.object({
+  date: dateKey,
+  counted: rupeesSchema,
+  note: optionalText(500),
+});
+
+/** `amount` is the owed figure the owner saw, in paise (not typed by them). */
+export const payTipsSchema = z.object({ staffId: z.uuid(), amountPaise: z.number().int().positive() });

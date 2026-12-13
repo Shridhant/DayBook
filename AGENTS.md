@@ -70,7 +70,7 @@ bash ~/daybook/deploy/deploy.sh [rollback]   # on the VPS only: build a release 
 npm run db:migrate     # dbmate up (DATABASE_URL)
 npm run db:new -- name # dbmate new <name>
 npm run db:seed        # load db/seed.sql (wipes catalog/bookings, keeps logins; staff logins need re-linking; a non-local DB needs `-- --yes`)
-npm run db:demo        # realistic demo bookings: ~6 months back (for Reports) + 2 weeks ahead (dev only; re-runnable, customers 99999xxxxx)
+npm run db:demo        # realistic demo bookings: ~6 months back (for Reports, with bills) + 2 weeks ahead (dev only; re-runnable, customers 99999xxxxx; sets a sample GSTIN if none)
 npm run brand:icons    # logo files from public/logo.png: header wordmark, admin mark, favicon + home-screen icon
 npm run db:test:prepare        # apply migrations to the test database
 npm run admin:create-user -- --role owner --name "Name" --email you@example.com   # prompts for a hidden password
@@ -219,6 +219,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 | Email outbox | `email_outbox.status` | `server/email.ts`: pending → sending → sent; a failure goes back to pending with backoff, then failed after `MAX_ATTEMPTS`; older than a day → expired; stuck in sending for 10 min → pending | `tests/server/notifications.test.ts` |
 | Leave | `staff_leave.status` | requested → approved or rejected (front desk, `server/admin/staff-admin.ts`); a technician may withdraw (delete) only while requested | `tests/server/staff-portal.test.ts` |
 | Bill | `bills.status` | `lib/billing.ts`: closed → void (owner, with a reason); both final. One closed bill per booking; a billed booking can't be reopened (admin or staff) until its bill is voided | `tests/lib/billing.test.ts`, `tests/server/billing.test.ts` |
+| Day close | `day_closes` (one row per date) | `server/money.ts` / `lib/drawer.ts`: not counted → counted; counting again replaces the count (front desk: today only; owner: any past day) | `tests/lib/drawer.test.ts`, `tests/server/money.test.ts` |
 | Booking flow (client) | `step` 0–4 in `components/booking/booking-flow.tsx` | Steps only go back through the progress bar; any change before paying clears the hold (`clearFrom`); `outcome` replaces the flow with the confirmation | none (Playwright later) |
 
 ### Payments (Razorpay)
@@ -246,9 +247,16 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - Numbers: `PREFIX/2627/0001`, consecutive per financial year (April–March) from `invoice_counters` inside the same transaction; ≤ 16 characters. A closed bill never changes: the owner voids it (number kept, shown VOID) and the visit is billed again.
 - Receipts: `/receipt/<bill id>?k=<HMAC>` (`receiptKey` in `server/billing.ts`), private like the manage link, printable on A4 or an 80mm thermal roll, shareable on WhatsApp. If more was paid online than the bill, checkout refuses until the owner refunds the difference.
 
+### Money at the counter (`/admin/money`, `server/money.ts`, rules in `lib/drawer.ts`)
+- **End of day**: a day's bills belong to the IST day they were closed on. Takings by method (UPI, cash, card, plus online booking amounts applied), GST, discounts, tips per artist, the bills (void ones listed apart, never counted) and visits that started but weren't billed. Printable.
+- **Cash drawer**: expected = opening float (`settings.cash_float_paise`) + cash on bills − tips paid out. Closing the day saves the count in `day_closes` (one per date; counting again replaces it), with the figures as they were, so a later void doesn't rewrite a counted day. A difference needs a note. The front desk sees and closes **today only**; the owner sees and closes any past day.
+- **Tips** (`settings.tips_payout`, owner chooses; *decided by the owner, 2026-12-14*): `daily` = artists take the day's tips from the drawer at closing, so expected cash drops by them; `later` = tips stay in the drawer and the owner marks each artist's owed tips paid (`tip_payouts`, settles everything up to that moment; refused if the amount changed since it was shown).
+- **Bills** (owner): every bill with date/status/method/search filters and a CSV (`GET /api/admin/money/bills`). **GST** (owner): the financial year by month: bill count, first/last number, void numbers, taxable value, CGST, SGST, total, and a CSV for the CA (`GET /api/admin/money/gst?fy=`).
+- The Today page's "Taken today" = online captured today + cash/UPI/card on bills closed today.
+
 ### Reports (`/admin/reports`, owner only; phase 3)
 - Queries live in `server/reports.ts`, pure range/bucket/comparison rules in `lib/reports.ts` (tested). A booking counts in the period its appointment **starts** in (IST).
-- **Revenue = service value of bookings marked done** (price snapshots); "still to come" = confirmed and not yet started. Money taken at the counter isn't recorded, so the page says so and flags past bookings nobody marked. "Collected online" = captured booking amounts minus refunds. With a category filter, values count only that category's services.
+- **Revenue = what the bills for visits marked done came to before GST** (after discounts, without tips). A done visit without a bill (before `billing_since`, or its bill voided) counts at its booked price (snapshots) with GST taken out per today's settings, and visits since billing began are flagged. "Still to come" = confirmed and not yet started, valued the same way. Past bookings nobody marked are flagged. "Collected online" = captured booking amounts minus refunds. Counter takings by method, discounts, GST and tips come from the bills. With a category filter, values count only that category's services (bill lines) and the bill-wide figures aren't shown.
 - Utilisation = booked minutes ÷ shift minutes (minus closures and approved leave). Rates compare in percentage points.
 - A period still in progress compares only its days so far with the same days of the previous period (`comparisonRanges`), so a half-finished month never looks like a drop.
 - Chart colours are `--chart-1..3` in `globals.css` (validated for colour blindness, light and dark); every chart has a table view or printed values.
