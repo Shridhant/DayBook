@@ -22,7 +22,7 @@ import { Chip, Code, Count, StatusPill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar, DateField } from "@/components/ui/calendar";
 import { NailPolishIcon } from "@/components/ui/icons";
-import { Card, EmptyState, Section, Stat } from "@/components/ui/card";
+import { Card, EmptyState, Section, Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { FilterChip, OptionCard, SlotChip } from "@/components/ui/choice";
 import { ConfirmDialog, Dialog, DialogClose, DialogContent, DialogTrigger, Sheet, SheetContent, SheetTrigger } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
@@ -333,10 +333,43 @@ function AppKit({ dark, onToggleDark }: { dark: boolean; onToggleDark: () => voi
 
           <Group title="Stats">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat icon={CalendarDays} label="Bookings today" value={18} total={24} hint="6 slots open" />
-              <Stat icon={IndianRupee} label="Collected today" value="₹9,500" hint="19 advances" />
-              <Stat icon={Users} label="Staff on shift" value={10} total={12} />
-              <Stat icon={Sparkles} label="No-shows (30d)" value="3.1%" hint="↓ 0.8 pts" />
+              <Stat
+                icon={CalendarDays}
+                label="Bookings"
+                description="Sat, 15 Nov"
+                value={18}
+                unit="booked today"
+                footer={
+                  <>
+                    <StatEm>2</StatEm> awaiting payment
+                  </>
+                }
+                href="/kit"
+              />
+              <Stat icon={Users} tone="blue" label="Artists on shift" description="Team of 12" value={10} total={12} unit="working" footer="2 off" />
+              <Stat
+                icon={IndianRupee}
+                tone="green"
+                label="Taken today"
+                description="Counter and online"
+                value={<StatMoney paise={985000} />}
+                unit="taken so far"
+                footer={
+                  <>
+                    <StatEm>₹7,350</StatEm> counter · <StatEm>₹2,500</StatEm> online
+                  </>
+                }
+              />
+              <Stat
+                icon={Sparkles}
+                tone="orange"
+                label="No-shows"
+                description="Last 30 days"
+                value="3.1%"
+                unit="of bookings"
+                corner={<Chip tone="success">−0.8 pts</Chip>}
+                footer="Lower is better"
+              />
             </div>
           </Group>
 

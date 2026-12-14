@@ -6,7 +6,7 @@ import { DayCalendar } from "@/components/admin/day-calendar";
 import { DayNav } from "@/components/admin/day-nav";
 import { WeekStrip } from "@/components/admin/week-strip";
 import { Button } from "@/components/ui/button";
-import { Stat } from "@/components/ui/card";
+import { Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
 import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
@@ -29,6 +29,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
   const dueAtStudio = live
     .filter((b) => (b.status === "confirmed" || b.status === "completed") && !b.bill)
     .reduce((sum, b) => sum + Math.max(0, b.totalPaise - b.paidPaise), 0);
+  const awaitingPayment = live.filter((b) => b.status === "pending").length;
   const refundsDue = schedule.bookings.filter((b) => b.refundDue).length;
   const toBill = schedule.bookings.filter((b) => b.toBill).length;
 
@@ -48,29 +49,82 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
       />
       <PageBody>
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat icon={CalendarCheck} label="Bookings" value={live.length} hint={`${live.filter((b) => b.status === "pending").length} awaiting payment`} />
-          <Stat icon={Users} label="Artists on shift" value={onShift} total={schedule.staff.length} />
+          <Stat
+            icon={CalendarCheck}
+            label="Bookings"
+            description={formatDate(date)}
+            value={live.length}
+            unit={date === today ? "booked today" : "booked"}
+            footer={
+              <>
+                <StatEm>{awaitingPayment}</StatEm> awaiting payment
+              </>
+            }
+            href={`/admin/bookings?from=${date}&to=${date}&sort=oldest`}
+          />
+          <Stat
+            icon={Users}
+            tone="blue"
+            label="Artists on shift"
+            description={`Team of ${schedule.staff.length}`}
+            value={onShift}
+            total={schedule.staff.length}
+            unit="working"
+            footer={
+              <>
+                <StatEm>{schedule.staff.length - onShift}</StatEm> off
+              </>
+            }
+            href="/admin/staff"
+          />
           <Stat
             icon={IndianRupee}
+            tone="orange"
             label="Due at the studio"
-            value={formatINR(dueAtStudio)}
-            hint={toBill ? `${toBill} done, not billed yet` : "Confirmed and not yet billed"}
+            description="Confirmed, not billed"
+            value={<StatMoney paise={dueAtStudio} />}
+            unit="still to collect"
+            footer={
+              toBill ? (
+                <>
+                  <StatEm>{toBill}</StatEm> done, not billed yet
+                </>
+              ) : (
+                "Nothing done is waiting for a bill"
+              )
+            }
           />
           {date === today ? (
-            <Link href="/admin/money" className="rounded-xl outline-none transition-colors hover:bg-hover/50 focus-visible:ring-3 focus-visible:ring-accent/25">
-              <Stat
-                icon={ReceiptText}
-                label="Taken today"
-                value={formatINR(schedule.collectedTodayPaise + schedule.counterTodayPaise)}
-                hint={
-                  refundsDue
-                    ? `${refundsDue} refund due`
-                    : `${formatINR(schedule.counterTodayPaise)} at the counter · ${formatINR(schedule.collectedTodayPaise)} online`
-                }
-              />
-            </Link>
+            <Stat
+              icon={ReceiptText}
+              tone="green"
+              label="Taken today"
+              description="Counter and online"
+              value={<StatMoney paise={schedule.collectedTodayPaise + schedule.counterTodayPaise} />}
+              unit="taken so far"
+              footer={
+                refundsDue ? (
+                  <>
+                    <StatEm>{refundsDue}</StatEm> refund due
+                  </>
+                ) : (
+                  <>
+                    <StatEm>{formatINR(schedule.counterTodayPaise)}</StatEm> counter · <StatEm>{formatINR(schedule.collectedTodayPaise)}</StatEm> online
+                  </>
+                )
+              }
+              href="/admin/money"
+            />
           ) : (
-            <Stat icon={ReceiptText} label="Refunds due" value={refundsDue} hint="Paid online, then cancelled" />
+            <Stat
+              icon={ReceiptText}
+              tone="purple"
+              label="Refunds due"
+              description="On this day"
+              value={refundsDue}
+              unit={refundsDue === 1 ? "refund due" : "refunds due"}
+              footer="Paid online, then cancelled"
+            />
           )}
         </div>
         <WeekStrip date={date} today={today} basePath="/admin/today" />

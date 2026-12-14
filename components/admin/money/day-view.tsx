@@ -1,9 +1,9 @@
 import { Banknote, HandCoins, ReceiptText, Wallet } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Code } from "@/components/ui/badge";
-import { EmptyState, Section, Stat } from "@/components/ui/card";
+import { EmptyState, Section, Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { PAYMENT_LABEL, type PaymentMethod } from "@/lib/billing";
 import { TIPS_PAYOUT_LABEL } from "@/lib/drawer";
 import { formatINR } from "@/lib/money";
@@ -15,10 +15,8 @@ import { CloseDayForm, PayTipsButton, RecountButton } from "./money-actions";
 /** End of day: what the day's bills took, the cash drawer count, tips and the bills themselves. */
 export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney; today: DateKey; canClose: boolean; tipsOwed: TipsOwed[] | null }) {
   const isToday = day.date === today;
-  const counterHint = (["upi", "cash", "card"] as const)
-    .filter((m) => day.taken[m] > 0)
-    .map((m) => `${PAYMENT_LABEL[m]} ${formatINR(day.taken[m])}`)
-    .join(" · ");
+  const counterMethods = (["upi", "cash", "card"] as const).filter((m) => day.taken[m] > 0);
+  const billCount = `${day.bills.length} bill${day.bills.length === 1 ? "" : "s"}`;
 
   return (
     <div className="space-y-4">
@@ -38,15 +36,58 @@ export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon={Banknote} label="Taken at the counter" value={formatINR(day.counterPaise)} hint={counterHint || "No cash, UPI or card yet"} />
+        <Stat
+          icon={Banknote}
+          tone="green"
+          label="At the counter"
+          description="Cash, UPI and card"
+          value={<StatMoney paise={day.counterPaise} />}
+          unit="taken"
+          footer={
+            counterMethods.length
+              ? counterMethods.map((m, i) => (
+                  <Fragment key={m}>
+                    {i > 0 && " · "}
+                    <StatEm>{formatINR(day.taken[m])}</StatEm> {PAYMENT_LABEL[m]}
+                  </Fragment>
+                ))
+              : "No cash, UPI or card yet"
+          }
+        />
         <Stat
           icon={ReceiptText}
           label="Billed"
-          value={formatINR(day.billedPaise)}
-          hint={`${day.bills.length} bill${day.bills.length === 1 ? "" : "s"}${day.taken.online ? ` · ${formatINR(day.taken.online)} paid online earlier` : ""}`}
+          description={`${billCount} closed`}
+          value={<StatMoney paise={day.billedPaise} />}
+          unit={isToday ? "billed today" : "billed"}
+          footer={
+            day.taken.online ? (
+              <>
+                <StatEm>{formatINR(day.taken.online)}</StatEm> paid online earlier
+              </>
+            ) : (
+              billCount
+            )
+          }
         />
-        <Stat icon={HandCoins} label="Tips" value={formatINR(day.tipsPaise)} hint={TIPS_PAYOUT_LABEL[day.tipsPayout]} />
-        <Stat icon={Wallet} label="Paid online" value={formatINR(day.onlineCapturedPaise)} hint={isToday ? "Booking amounts today" : "Booking amounts that day"} />
+        <Stat
+          icon={HandCoins}
+          tone="purple"
+          label="Tips"
+          description={day.tips.length ? `For ${day.tips.length} artist${day.tips.length === 1 ? "" : "s"}` : "For the artists"}
+          value={<StatMoney paise={day.tipsPaise} />}
+          unit="in tips"
+          footer={TIPS_PAYOUT_LABEL[day.tipsPayout]}
+        />
+        <Stat
+          icon={Wallet}
+          tone="blue"
+          label="Paid online"
+          description="Booking amounts"
+          value={<StatMoney paise={day.onlineCapturedPaise} />}
+          unit={isToday ? "paid online today" : "paid online"}
+          footer="Net of refunds"
+        />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

@@ -138,6 +138,22 @@ body:has([data-admin-shell]) > [data-demo-banner] {
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
+/* Stat card icon tiles (components/ui/card.tsx → Stat): a glossy colour tile with a soft glow
+   in its own colour. Brand follows the salon's colours; the rest match the calendar tones. */
+.stat-tile {
+  background: linear-gradient(180deg, var(--tile-from), var(--tile-to));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 0 0 1px rgb(0 0 0 / 0.08),
+    0 8px 14px -6px color-mix(in srgb, var(--tile-to) 55%, transparent);
+}
+.stat-tone-brand { --tile-from: var(--brand); --tile-to: var(--accent); }
+.stat-tone-blue { --tile-from: #5b9bf8; --tile-to: #2563eb; }
+.stat-tone-green { --tile-from: #3cc47c; --tile-to: #16a34a; }
+.stat-tone-orange { --tile-from: #fb9b4b; --tile-to: #ea580c; }
+.stat-tone-purple { --tile-from: #b07cf7; --tile-to: #9333ea; }
+.stat-tone-teal { --tile-from: #2dd4bf; --tile-to: #0d9488; }
+
 /* Calendar event colours, one per service category (DESIGN.md has no calendar palette; these are
    soft tints with a strong bar and text, like a phone calendar). Tone 0 follows the salon's brand. */
 .cal-tone-0 { --tone-bg: var(--accent-soft); --tone-fg: var(--accent-hover); --tone-bar: var(--brand); }

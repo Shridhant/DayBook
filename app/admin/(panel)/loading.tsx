@@ -14,7 +14,7 @@ export default function AdminPageLoading() {
       <div className="space-y-3 px-4 py-5 sm:px-6">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-20 rounded-xl" />
+            <Skeleton key={i} className="h-50 rounded-[18px]" />
           ))}
         </div>
         <Skeleton className="h-80 rounded-xl" />

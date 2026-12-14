@@ -22,10 +22,10 @@ import { CustomerNotes } from "@/components/admin/customer-notes";
 import { Alert } from "@/components/ui/alert";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Section, Stat } from "@/components/ui/card";
+import { Section, Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
 import { formatIndianMobile, toE164 } from "@/lib/phone";
-import { formatDate, formatTime, istToday, type DateKey } from "@/lib/time";
+import { formatDate, formatMonthShort, formatTime, formatWeekdayShort, istToday, type DateKey } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { CUSTOMER_NOTES_MAX, getCustomerProfile } from "@/server/admin/customers";
 import { getCatalog } from "@/server/catalog";
@@ -115,35 +115,75 @@ export default async function CustomerPage({ params }: PageProps<"/admin/custome
             <Stat
               icon={CalendarCheck}
               label="Visits"
+              description="Marked done"
               value={stats.visits}
-              hint={stats.lastVisit ? `Last on ${dateLabel(stats.lastVisit)}` : "No visits marked done yet"}
-            />
-            <Stat
-              icon={IndianRupee}
-              label="Spent"
-              value={formatINR(stats.spentPaise)}
-              hint={stats.visits ? `About ${formatINR(Math.round(stats.spentPaise / stats.visits))} a visit` : "Service value of visits marked done"}
-            />
-            <Stat
-              icon={UserX}
-              label="No-shows"
-              value={stats.noShows}
-              hint={
-                stats.noShows
-                  ? `Of ${plural(booked, "booked visit")}`
-                  : stats.cancelled
-                    ? plural(stats.cancelled, "cancellation")
-                    : booked
-                      ? "Always turned up"
-                      : "Nothing to go on yet"
+              unit={stats.visits === 1 ? "visit" : "visits"}
+              footer={
+                stats.lastVisit ? (
+                  <>
+                    Last on <StatEm>{dateLabel(stats.lastVisit)}</StatEm>
+                  </>
+                ) : (
+                  "No visits marked done yet"
+                )
               }
             />
             <Stat
-              icon={CalendarClock}
-              label="Next booking"
-              value={stats.next ? <span className="text-lg">{stats.next.date === today ? "Today" : dateLabel(stats.next.date)}</span> : "None"}
-              hint={stats.next ? `${formatTime(stats.next.startMin)} with ${stats.next.staffName}` : "Nothing coming up"}
+              icon={IndianRupee}
+              tone="green"
+              label="Spent"
+              description="Service value"
+              value={<StatMoney paise={stats.spentPaise} />}
+              unit="in total"
+              footer={
+                stats.visits ? (
+                  <>
+                    About <StatEm>{formatINR(Math.round(stats.spentPaise / stats.visits))}</StatEm> a visit
+                  </>
+                ) : (
+                  "Service value of visits marked done"
+                )
+              }
             />
+            <Stat
+              icon={UserX}
+              tone="orange"
+              label="No-shows"
+              description="Booked and didn't come"
+              value={stats.noShows}
+              unit={stats.noShows === 1 ? "no-show" : "no-shows"}
+              footer={
+                stats.noShows ? (
+                  <>
+                    Of <StatEm>{plural(booked, "booked visit")}</StatEm>
+                  </>
+                ) : stats.cancelled ? (
+                  plural(stats.cancelled, "cancellation")
+                ) : booked ? (
+                  "Always turned up"
+                ) : (
+                  "Nothing to go on yet"
+                )
+              }
+            />
+            {stats.next ? (
+              <Stat
+                icon={CalendarClock}
+                tone="blue"
+                label="Next booking"
+                description="Coming up"
+                value={stats.next.date === today ? "Today" : `${Number(stats.next.date.slice(8))} ${formatMonthShort(stats.next.date)}`}
+                unit={`${stats.next.date === today ? "" : `${formatWeekdayShort(stats.next.date)} `}at ${formatTime(stats.next.startMin)}`}
+                footer={
+                  <>
+                    With <StatEm>{stats.next.staffName}</StatEm>
+                  </>
+                }
+                href={`/admin/today?date=${stats.next.date}&booking=${stats.next.id}`}
+              />
+            ) : (
+              <Stat icon={CalendarClock} tone="blue" label="Next booking" description="Coming up" value="None" unit="nothing booked" footer="Nothing coming up" />
+            )}
           </div>
 
           <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">

@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, MessageCircle } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarCheck, Gauge, MessageCircle, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BusyTimes } from "@/components/admin/reports/busy-times";
@@ -6,7 +6,7 @@ import { ArtistBars, LegendKey, RevenueChart, Sparkline } from "@/components/adm
 import { formatPercent, formatRangeLabel } from "@/components/admin/reports/format";
 import { Alert } from "@/components/ui/alert";
 import { Avatar } from "@/components/ui/avatar";
-import { EmptyState } from "@/components/ui/card";
+import { EmptyState, Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
 import { change, ratio, SOURCE_LABEL, type ReportSource } from "@/lib/reports";
 import { site } from "@/lib/site";
@@ -166,45 +166,58 @@ export function ReportView({ report, today, openHours }: { report: Report; today
       )}
 
       <div>
-        <div className="grid gap-2 md:grid-cols-3">
-          <KpiCard
+        <div className="grid gap-3 md:grid-cols-3">
+          <Stat
+            icon={TrendingUp}
             label="Revenue"
-            value={<Money paise={s.revenuePaise} />}
-            delta={delta({ measure: (x) => x.revenuePaise, kind: "change" })}
-            hint={s.upcomingPaise > 0 ? `+ ${formatINR(s.upcomingPaise)} still to come · before GST` : "Visits done, before GST"}
-          >
-            <Sparkline values={report.trend.map((p) => p.revenuePaise + p.upcomingPaise)} />
-          </KpiCard>
-          <KpiCard
-            label="Bookings"
-            value={
-              <>
-                {s.bookings.toLocaleString("en-IN")}
-                <Unit>booked</Unit>
-              </>
-            }
-            delta={delta({ measure: (x) => x.bookings, kind: "change" })}
-            hint={`${s.completed} done · ${s.noShows} no-show`}
-          >
-            <Sparkline values={report.trend.map((p) => p.bookings)} />
-          </KpiCard>
-          <KpiCard
-            label="Chair utilisation"
-            value={
-              util === null ? (
-                "–"
-              ) : (
+            description="Visits done"
+            value={<StatMoney paise={s.revenuePaise} />}
+            unit="before GST"
+            corner={delta({ measure: (x) => x.revenuePaise, kind: "change" })}
+            footer={
+              s.upcomingPaise > 0 ? (
                 <>
-                  {Math.round(util * 100)}
-                  <Unit>%</Unit>
+                  <StatEm>+ {formatINR(s.upcomingPaise)}</StatEm> still to come
                 </>
+              ) : (
+                "From visits marked done"
               )
             }
-            delta={delta({ measure: utilisation, kind: "rate" })}
-            hint={`${formatHours(s.bookedMinutes)} booked of ${formatHours(s.capacityMinutes)} on shift`}
+          >
+            <Sparkline values={report.trend.map((p) => p.revenuePaise + p.upcomingPaise)} />
+          </Stat>
+          <Stat
+            icon={CalendarCheck}
+            tone="blue"
+            label="Bookings"
+            description="Not cancelled"
+            value={s.bookings.toLocaleString("en-IN")}
+            unit="booked"
+            corner={delta({ measure: (x) => x.bookings, kind: "change" })}
+            footer={
+              <>
+                <StatEm>{s.completed.toLocaleString("en-IN")}</StatEm> done · <StatEm>{s.noShows.toLocaleString("en-IN")}</StatEm> no-show
+              </>
+            }
+          >
+            <Sparkline values={report.trend.map((p) => p.bookings)} />
+          </Stat>
+          <Stat
+            icon={Gauge}
+            tone="teal"
+            label="Chair utilisation"
+            description="Booked time on shift"
+            value={util === null ? "–" : `${Math.round(util * 100)}%`}
+            unit="of shift time booked"
+            corner={delta({ measure: utilisation, kind: "rate" })}
+            footer={
+              <>
+                <StatEm>{formatHours(s.bookedMinutes)}</StatEm> booked of <StatEm>{formatHours(s.capacityMinutes)}</StatEm> on shift
+              </>
+            }
           >
             <Meter value={util} />
-          </KpiCard>
+          </Stat>
         </div>
         <p className="mt-2 text-xs text-muted">
           {comparison
@@ -350,37 +363,6 @@ function Panel({
       </header>
       {children}
     </section>
-  );
-}
-
-function KpiCard({ label, value, delta, hint, children }: { label: string; value: ReactNode; delta: ReactNode; hint: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col rounded-xl border border-line bg-surface p-4 shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium text-muted">{label}</p>
-        {delta}
-      </div>
-      <p className="mt-2 truncate text-[28px] leading-9 font-semibold tracking-tight tabular-nums">{value}</p>
-      <p className="mt-0.5 truncate text-xs text-muted">{hint}</p>
-      <div className="mt-3">{children}</div>
-    </div>
-  );
-}
-
-function Unit({ children }: { children: ReactNode }) {
-  return <span className="ml-1 text-sm font-medium tracking-normal text-muted">{children}</span>;
-}
-
-/** "₹1,24,500" with the rupee sign set small, like a unit. */
-function Money({ paise }: { paise: number }) {
-  const text = formatINR(paise);
-  return text.startsWith("₹") ? (
-    <>
-      <span className="mr-0.5 text-lg font-medium text-muted">₹</span>
-      {text.slice(1)}
-    </>
-  ) : (
-    <>{text}</>
   );
 }
 

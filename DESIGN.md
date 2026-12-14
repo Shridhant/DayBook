@@ -40,7 +40,7 @@ The app is a dense dashboard. The base size is **13px**, not 16px. There are no 
 
 | Size | px | Role | Where |
 |---|---|---|---|
-| `text-2xl` | 24 | Stat tile value | `Dashboard.tsx` → `Stat` (`font-semibold tabular-nums tracking-tight`) |
+| `text-4xl` / `text-[26px]` | 36 / 26 | Stat card value (wide / narrow card) | `components/ui/card.tsx` → `Stat` (`font-semibold tabular-nums tracking-tight`) |
 | `text-lg` | 18 | Small numeric highlight | Sidebar "Due this week" count, import preview counts (`font-semibold tabular-nums`) |
 | `text-base` | 16 | Denominator inside a stat (`/total`) | `Dashboard.tsx` (`font-normal text-muted`) |
 | `text-[15px]` | 15 | Page title (H1), modal title, confirm title, auth brand name, entity card name | `ShellPage`, `Modal`, `DashboardConfirmDialog`, `Auth.tsx`, `Entities.tsx` (all `font-semibold`) |
@@ -141,7 +141,7 @@ Auth form inputs use `h-9`.
 |---|---|
 | `.card` | `rounded-xl border border-line bg-surface` |
 | `Section` | `card mb-4 p-5`; icon tile `size-8 rounded-lg bg-hover`; title `text-[14px] font-semibold`; description `mt-0.5 text-[13px] text-muted` |
-| `Stat` | `rounded-xl border border-line p-4`; label row `text-xs text-muted` with `size-3.5` icon; value `mt-2 text-2xl font-semibold tabular-nums tracking-tight`; hint `mt-0.5 text-xs text-muted` |
+| `Stat` | Card `rounded-[18px] border border-line bg-surface` + soft shadow, an `@container` that lays itself out by its own width. **Wide (≥13rem):** `p-5`; icon tile `size-10 rounded-[11px]` beside label `text-sm font-medium` and description `text-xs text-muted`; value `mt-6 text-4xl font-semibold tabular-nums tracking-tight` (₹ set small via `StatMoney`, `/total` in `text-xl text-muted`); unit `text-[15px] text-muted`; dashed rule `border-dashed border-line`; footer `text-[13px] text-muted` with key figures in `StatEm` (`font-medium text-ink`). **Narrow (phone, 2 columns):** `p-3.5`, tile `size-8` above the label, description hidden, value `text-[26px]`, unit and footer `text-xs`. Top right: an arrow when the card is a link (`href`), or a `corner` such as a change chip. Optional chart or meter between the rule and the footer. Tile colours are `.stat-tone-*` in `globals.css` (glossy gradient + glow; `brand` follows the salon) |
 | `EmptyState` | `rounded-xl border border-dashed px-6 py-14 text-center text-muted`; icon tile `size-11 rounded-xl bg-hover`; text `max-w-sm text-[13px]` |
 | Sidebar card | `rounded-xl border bg-canvas p-3 text-xs` |
 
@@ -176,7 +176,7 @@ Auth form inputs use `h-9`.
 
 ### Radius scale
 
-`rounded-md` (6px) chips and small inline controls · `rounded-lg` (8px) buttons, inputs, nav, tabs, menu items · `rounded-xl` (12px) cards, menus, toasts · `rounded-2xl` (16px) modals and the auth card · `rounded-full` avatars, status pill, dots.
+`rounded-md` (6px) chips and small inline controls · `rounded-lg` (8px) buttons, inputs, nav, tabs, menu items · `rounded-xl` (12px) cards, menus, toasts · `rounded-2xl` (16px) modals and the auth card · `rounded-[18px]` Stat cards · `rounded-full` avatars, status pill, dots.
 
 ### Scrollbars
 
@@ -384,7 +384,7 @@ export const staggerDelay = (i: number) => Math.min(i, 20) * 0.015
 
 ## 9. Rules of thumb
 
-- 13px body, 15px titles, 24px only for stat numbers.
+- 13px body, 15px titles; big numbers (26–36px) only in Stat cards.
 - Medium for anything interactive, semibold for titles and numbers. Never bold.
 - `tabular-nums` on any number that changes or sits in a column.
 - Mono only for codes and identifiers, never for prose.
