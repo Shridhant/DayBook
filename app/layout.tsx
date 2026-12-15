@@ -14,7 +14,8 @@ const jetbrainsMono = JetBrains_Mono({ variable: "--font-jetbrains-mono", subset
 export const metadata: Metadata = {
   metadataBase: new URL(env.SITE_URL),
   title: { default: `${site.name} — ${site.tagline}`, template: `%s · ${site.name}` },
-  description: "Nail art, extensions and care in Delhi NCR. See our work and book online.",
+  description: site.description,
+  icons: site.logo ? { icon: site.logo.icon.src, apple: site.logo.appleIcon.src } : undefined,
 };
 
 export const viewport: Viewport = {
@@ -38,7 +39,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Admin/staff dark mode before first paint. Here (rendered once, on the server) rather than
             in the admin/staff layouts, which React re-renders on the client where scripts never run. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        {/* The salon's colours from lib/site.ts (one place to rebrand). */}
+        {/* The salon's colours (salons/<name>/site.ts). */}
         <style dangerouslySetInnerHTML={{ __html: brandCss() }} />
       </head>
       <body className="surface-public min-h-full">

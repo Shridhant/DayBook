@@ -1,0 +1,23 @@
+# Nginx site for one salon, filled in by deploy/new-salon.sh. Same rules as daybook.cembers.in.conf.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+
+    # Photo uploads are up to 15 MB, reel clips up to 30 MB (server/uploads.ts).
+    client_max_body_size 31m;
+
+    location / {
+        proxy_pass http://127.0.0.1:__PORT__;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        # Rate limits key on the client IP (server/rate-limit.ts). Overwrite these headers so a
+        # visitor can't fake them, and clear Cloudflare's, which only Cloudflare may set.
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header CF-Connecting-IP "";
+        proxy_read_timeout 60s;
+    }
+}

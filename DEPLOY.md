@@ -1,4 +1,38 @@
-# Deploying the Daybook demo
+# Deploying Daybook
+
+- **The demo** (`daybook.cembers.in`): sections 1–7, done once.
+- **A client's salon** (`<salon>.cembers.in`): [Adding a salon](#adding-a-salon). Every salon runs this same code.
+- **After a change:** [Updating](#updating).
+
+## Cheat sheet
+
+**On your laptop:**
+
+| I want to… | Run |
+|---|---|
+| Save my work to GitHub (doesn't change any live site) | `git add -A && git commit -m "what changed" && git push` |
+| Update the demo's database, if there are new migrations (before deploying it) | `npm run db:migrate` |
+| Start a new salon's folder | `npm run salon:new -- glambykaizen --name "Glam by Kaizen"` |
+| Preview the app as that salon | `SALON=glambykaizen npm run dev` |
+
+**On the server** (a deploy always takes the latest `main` from GitHub):
+
+| I want to… | Run |
+|---|---|
+| Put the latest version on the demo | `bash ~/daybook/deploy/deploy.sh demo` |
+| Put the latest version on a client's site | `bash ~/daybook/deploy/deploy.sh glambykaizen` |
+| Undo the last deploy | `bash ~/daybook/deploy/deploy.sh glambykaizen rollback` |
+| Set up a new client (once) | `bash ~/daybook/deploy/new-salon.sh glambykaizen "Glam by Kaizen"` |
+| Apply changed settings or keys | `bash ~/daybook/deploy/restart.sh glambykaizen` |
+| Back up a client's database now | `bash ~/daybook/deploy/backup.sh glambykaizen` |
+| See errors | `pm2 logs salon-glambykaizen` (the demo: `pm2 logs daybook`) |
+
+Always deploy the demo first, look at it, then the clients one by one.
+
+**The first deploy after the multi-salon change** still uses the server's older script, so run it
+without a name: `bash ~/daybook/deploy/deploy.sh`. From then on, use the commands above.
+
+## The demo
 
 Target: **https://daybook.cembers.in** on the existing VPS (Nginx + PM2, next to the other apps),
 with the database on **Supabase** (Mumbai). Nothing here changes the other apps on the server.
@@ -81,12 +115,10 @@ SMTP_USER=resend
 SMTP_PASS=<Resend API key>
 EMAIL_FROM="Daybook <bookings@cembers.in>"
 OWNER_NOTIFY_EMAILS=<your email>
-NEXT_PUBLIC_DEMO_MODE=1
 ```
 
 - `SITE_URL` must be exactly the public address, or sign-in fails.
-- Other settings take effect after `pm2 restart daybook`. `NEXT_PUBLIC_*` values are baked in at
-  build time: change one, then `FORCE=1 bash ~/daybook/deploy/deploy.sh` to rebuild.
+- Settings take effect after `pm2 restart daybook`. The demo strip comes from `salons/demo/site.ts`, not from here.
 
 ## 5. Nginx + HTTPS
 
@@ -112,12 +144,127 @@ Dashboard → Webhooks → Add: URL `https://daybook.cembers.in/api/webhooks/raz
 * * * * * curl -fsS -H "Authorization: Bearer <CRON_SECRET>" http://127.0.0.1:3100/api/cron/email > /dev/null
 ```
 
-## Updating
+---
+
+# Adding a salon
+
+Each client gets their own site, database, photos, logins and Razorpay account. The examples use
+`glambykaizen`: a short name in small letters, which also becomes the web address.
+
+## Once per server
+
+Before the first client:
+
+1. **Deploy the demo**, so the server has these scripts: `bash ~/daybook/deploy/deploy.sh`
+2. **Postgres**, for the clients' databases (the demo stays on Supabase):
+   ```bash
+   sudo apt update && sudo apt install -y postgresql
+   sudo -u postgres psql -c "select version()"     # answers = it's running
+   ```
+   It listens only on the server itself by default. Leave it that way.
+3. **dbmate**, which creates and updates the tables (on an ARM server: `dbmate-linux-arm64`):
+   ```bash
+   sudo curl -fsSL -o /usr/local/bin/dbmate https://github.com/amacneil/dbmate/releases/latest/download/dbmate-linux-amd64
+   sudo chmod +x /usr/local/bin/dbmate && dbmate --version
+   ```
+4. **Emails and nightly backups**, for all salons, now and later. `crontab -e` and add (the backup
+   time is the server's clock; 21:30 UTC is 3:00 am in India):
+   ```cron
+   * * * * * bash $HOME/daybook/deploy/cron.sh
+   30 21 * * * bash $HOME/daybook/deploy/backup.sh >> $HOME/salons/backup.log 2>&1
+   ```
+5. **Backups off the server.** Without this, losing the server loses the backups too. Install
+   [rclone](https://rclone.org), run `rclone config` to connect e.g. Google Drive as `gdrive`, then:
+   ```bash
+   echo "BACKUP_REMOTE=gdrive:salon-backups" > ~/salons/backup.env
+   bash ~/daybook/deploy/backup.sh      # then check the files are there
+   ```
+   Customers' names and numbers are in these, so use an account only you can open.
+
+Check `node --version` is 22.18 or newer (`create-login.sh` needs it).
+
+## For each client
+
+**On your laptop:**
+
+1. Create their folder and fill in `salons/glambykaizen/site.ts`:
+   ```bash
+   npm run salon:new -- glambykaizen --name "Glam by Kaizen"
+   ```
+2. Put their logo (transparent PNG) at `salons/glambykaizen/logo.png`, then
+   `npm run brand:icons -- glambykaizen`.
+3. Look at it with `SALON=glambykaizen npm run dev` (it shows the demo's services and bookings),
+   run `npm test`, then commit and push to `main`.
+
+**DNS:** an A record `glambykaizen` pointing to the server.
+
+**On the server:**
+
+4. Set it up. This makes the database, settings, secret keys and a free port, and prints the
+   commands for the next steps with the right names filled in:
+   ```bash
+   bash ~/daybook/deploy/new-salon.sh glambykaizen "Glam by Kaizen"
+   ```
+   For their own domain, add it at the end: `… "Glam by Kaizen" glambykaizen.com`
+5. Add their Razorpay keys and alert emails to `~/salons/glambykaizen/.env.production.local`.
+6. `bash ~/daybook/deploy/deploy.sh glambykaizen`
+7. Create the owner's login, then Nginx and HTTPS, as printed.
+
+**Razorpay (the client's own account):** they sign up and complete Razorpay's verification
+themselves, so ask for this first. In their dashboard: API keys, and a webhook to
+`https://glambykaizen.cembers.in/api/webhooks/razorpay` with the same events as the demo
+([section 6](#6-razorpay-test-mode)). Start with test keys; switch to live keys (and a live webhook)
+once a test booking works. After each change: `bash ~/daybook/deploy/restart.sh glambykaizen`
+
+**Before handing over:**
+
+- In the admin: services and prices, artists with their skills and shifts, opening hours, booking
+  amount and cancellation rules, billing and GST, portfolio photos.
+- Read their policy pages (`/privacy`, `/terms`, `/cancellation-policy`, `/contact`): the legal name
+  and contact details must be right.
+- Make one real booking with live keys, see it in the admin and the emails, then refund it.
+
+## Where a salon lives on the server
+
+| In `~/salons/glambykaizen/` | |
+|---|---|
+| `.env.production.local` | Settings and keys. After a change: `bash ~/daybook/deploy/restart.sh glambykaizen` |
+| `owner.env` | Database owner login, for updates and backups only |
+| `uploads/` | Photos |
+| `backups/` | Last 14 days of database backups |
+| `releases/`, `current` | The code; `current` links to the live release |
+
+Logs: `pm2 logs salon-glambykaizen`. Keep a copy of both env files in your password manager: they
+aren't in the backups, and without `BETTER_AUTH_SECRET` old booking and receipt links stop working.
+
+**How many fit:** each salon needs about 2 GB of disk and its own running app (restarted if it
+passes 700 MB of memory). Check `pm2 list` and `df -h` before adding one. Postgres allows 100
+connections by default and a busy salon can use 15, so raise `max_connections` after about 5 salons.
+
+## Restoring a backup
+
+This replaces everything in that salon's database with the backup, so anything newer is lost.
+Make a fresh backup first (`bash ~/daybook/deploy/backup.sh glambykaizen`), then:
 
 ```bash
-bash ~/daybook/deploy/deploy.sh             # deploy the latest main
-bash ~/daybook/deploy/deploy.sh rollback    # go back to the release before the live one
+pm2 stop salon-glambykaizen
+( set -a; . ~/salons/glambykaizen/owner.env; set +a
+  pg_restore --clean --if-exists --single-transaction -d "$PGDATABASE" ~/salons/glambykaizen/backups/<file>.dump )
+pm2 start salon-glambykaizen
 ```
+
+---
+
+# Updating
+
+```bash
+bash ~/daybook/deploy/deploy.sh demo                    # the latest main, on the demo first
+bash ~/daybook/deploy/deploy.sh glambykaizen            # then a client
+bash ~/daybook/deploy/deploy.sh glambykaizen rollback   # back to the release before the live one
+```
+
+Only the named salon changes; the others stay on the version they have until you deploy them.
+Without a name it's the demo. A rollback changes the code, not the database.
 
 Never build inside the live folder (`git pull && npm run build` in `~/daybook`): the build
 replaces `.next` under the running app, which then serves pages whose scripts fail to load. If the
@@ -125,36 +272,34 @@ build fails or the restart never happens, the site stays blank until someone not
 
 What `deploy.sh` does instead:
 
-1. Clones `main` into a new folder in `~/daybook-releases/` and links the server settings into it.
+1. Clones `main` into a new folder in the salon's releases (`~/daybook-releases/` for the demo) and links
+   its settings into it.
 2. Runs `npm ci` and `npm run build` there. **The live site keeps running.** If the build fails,
    the folder is deleted and nothing else changes.
-3. Starts the new build on port **3199** and loads `/`, `/book`, `/admin/login` and every script
+3. For a client's salon with database changes: backs up its database, then applies them.
+4. Starts the new build on port **3199** and loads `/`, `/book`, `/admin/login` and every script
    and stylesheet the home page links. Any failure stops here, again without touching the site.
-4. Points `~/daybook` at the new folder and restarts PM2 (a second or two of downtime, as before).
-5. Checks the live app on 3100 the same way. If it doesn't pass, it switches back to the previous
+5. Points `current` (`~/daybook` for the demo) at the new folder and restarts PM2 (a second or two of downtime, as before).
+6. Checks the live app on its own port the same way. If it doesn't pass, it switches back to the previous
    release on its own and deletes the new one.
-6. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
+7. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
    and never deletes the live one or the one before it.
 
 Deploying the commit that's already live does nothing; `FORCE=1` rebuilds it anyway. Only one
-deploy runs at a time; if one was killed halfway, remove `~/daybook-releases/.deploying`.
+deploy runs at a time on the server; if one was killed halfway, remove `~/.daybook-deploying`.
 
-**First run on a server set up the old way** (`~/daybook` is a plain checkout): get the script
+**First run of the demo on a server set up the old way** (`~/daybook` is a plain checkout): get the script
 with `cd ~/daybook && git pull` (this doesn't touch the running app), then run
 `bash ~/daybook/deploy/deploy.sh`. It moves the old checkout to
 `~/daybook-releases/00000000-000000-first`, links `~/daybook` to it, copies its
 `.env.production.local` to `~/daybook-shared/`, and then deploys as usual.
 
-New migrations: `npm run db:migrate` from your laptop (same `DATABASE_URL`).
+New migrations for the **demo**: `npm run db:migrate` from your laptop (same `DATABASE_URL`), before
+deploying it. Clients' databases are updated by their deploy.
 
-## Check it works
+## Check the demo works
 
 - `https://daybook.cembers.in` shows the site with the demo strip.
 - Sign in at `/admin/login` with your admin login; the calendar shows today's demo bookings.
 - Book with the test UPI ID `success@razorpay`; the booking appears in the admin bell.
 - `pm2 logs daybook` shows no errors.
-
-## Later, for a real salon
-
-Use a separate database user for the app that can read and write rows but not change tables, plus
-nightly backups of the database, `~/daybook-data/uploads` and `~/daybook-shared`.

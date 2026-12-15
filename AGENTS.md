@@ -18,7 +18,7 @@ Instructions for AI coding agents (and humans) working in this repository. Read 
 
 ## 1. What this project is
 
-**Daybook** is the website and booking system for a nail salon in Delhi NCR.
+**Daybook** is the website and booking system for nail salons in Delhi NCR. Each client salon gets **its own copy running from this one codebase**: own web address (`<salon>.cembers.in`), database, photos, logins and Razorpay account (see §15). Within one copy there is exactly one salon.
 
 It has three surfaces:
 
@@ -48,7 +48,7 @@ Scale: one salon, **10–12 technicians**, a few hundred bookings a month. Custo
 | Payments | **Razorpay** (Orders API + Checkout + Webhooks) |
 | Validation | **zod** at every trust boundary (request bodies, form input, env vars) |
 | Tests | **Vitest** for domain logic; Playwright for the booking flow later |
-| Hosting | VPS: Next.js under **PM2** behind **Nginx** (the server's existing web server), Postgres on the VPS or **Supabase**. The sales demo runs at `daybook.cembers.in` with Supabase (Mumbai); see `DEPLOY.md`. *(Decided by the owner, 2026-11-16.)* |
+| Hosting | VPS: one Next.js process per salon under **PM2** behind **Nginx** (the server's existing web server). Client salons' databases are on the VPS's Postgres, one each; the sales demo runs at `daybook.cembers.in` with Supabase (Mumbai). See `DEPLOY.md`. *(Decided by the owner, 2026-11-16 and 2026-12-15.)* |
 | Package manager | **npm** |
 
 Do not add dependencies casually. Prefer the platform and a few lines of code over a new package. Any new runtime dependency needs a one-line justification in the PR description.
@@ -66,12 +66,14 @@ npm run start          # run production build
 npm run lint           # eslint
 npm run typecheck      # next typegen && tsc --noEmit (route types like LayoutProps are generated)
 npm test               # vitest
-bash ~/daybook/deploy/deploy.sh [rollback]   # on the VPS only: build a release beside the live one, switch if it passes (DEPLOY.md)
+bash ~/daybook/deploy/deploy.sh <salon> [rollback]   # on the VPS only: build a release beside the live one, switch if it passes (DEPLOY.md)
+npm run salon:new -- glambykaizen --name "Glam by Kaizen"   # a new salon's folder in salons/ (DEPLOY.md, "Adding a salon")
+SALON=glambykaizen npm run dev   # the app as that salon (default: demo); same for build
 npm run db:migrate     # dbmate up (DATABASE_URL)
 npm run db:new -- name # dbmate new <name>
 npm run db:seed        # load db/seed.sql (wipes catalog/bookings, keeps logins; staff logins need re-linking; a non-local DB needs `-- --yes`)
 npm run db:demo        # realistic demo bookings: ~6 months back (for Reports, with bills) + 2 weeks ahead (dev only; re-runnable, customers 99999xxxxx; sets a sample GSTIN if none)
-npm run brand:icons    # logo files from public/logo.png: header wordmark, admin mark, favicon + home-screen icon
+npm run brand:icons -- <salon>   # logo files from salons/<salon>/logo.png: header wordmark, admin mark, browser-tab + home-screen icon
 npm run db:test:prepare        # apply migrations to the test database
 npm run admin:create-user -- --role owner --name "Name" --email you@example.com   # prompts for a hidden password
 npm run auth:schema            # print the SQL Better Auth expects (use it to write migrations after upgrades)
@@ -105,6 +107,9 @@ lib/                   small utilities: db.ts, env.ts, time.ts (IST), money.ts, 
 db/
   migrations/          dbmate SQL migrations (append-only)
   seed.sql             dev seed data
+  starter.sql          a new salon's first rows (opening hours only)
+salons/<salon>/        one folder per salon: site.ts (identity, contact details, feature switches) and logo files
+deploy/                server scripts: new-salon, deploy, backup, cron, create-login, restart
 tests/                 vitest tests mirroring server/
 public/                static assets
 ```
@@ -297,7 +302,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - Parameterised SQL only.
 - No secrets in client bundles, logs, or git. `.env*.local` is gitignored; `.env.example` lists every variable with no values.
 - Uploaded images: check MIME type and size, re-encode/resize server-side, random filenames, never trust the original name. Implemented in `server/uploads.ts`: decoded with sharp (not trusted by extension), resized to ≤1600px, WebP, **all metadata stripped (incl. GPS)**, stored on the VPS disk under `UPLOAD_DIR` (default `./storage/uploads`, gitignored) and served by `app/uploads/[...path]/route.ts`. **Back up `UPLOAD_DIR` together with the database.**
-- Category cover photos (`service_categories.image_path`, set in Services & prices → Categories) decide which categories get a photo tile on the home page; categories without one only appear as menu tabs. The hero photo is `site.heroImage` in `lib/site.ts`. Bundled images live in `public/site/`.
+- Category cover photos (`service_categories.image_path`, set in Services & prices → Categories) decide which categories get a photo tile on the home page; categories without one only appear as menu tabs. The hero photo is `heroImage` in the salon's `site.ts`. Sample category photos live in `public/site/`.
 - Service photos (`services.image_path`) use upload kind `services`, which only the owner may upload (prices and services are owner-only). The seed points them at `/placeholders/*.svg`.
 - File-system calls on runtime paths (like `UPLOAD_DIR`) need `/*turbopackIgnore: true*/`, or the build traces the whole project into the deploy output.
 - Instagram embeds: accept only `https://www.instagram.com/(p|reel)/<id>/` URLs; validate before storing.
@@ -319,8 +324,8 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - **Reuse `components/ui/` before writing new UI.** New shared components go there and get an example on the dev-only `/kit` page (`app/kit/`).
 - Dark mode toggles the `dark` class on `<html>` (never on a wrapper div), so portalled overlays inherit it.
 - **Landing page look** (owner's inspiration, 2026-11-17): the page is grey (`bg-canvas`) and every section is a white rounded panel (`PageSection`). Headings are two-tone (`<Muted>` for the second half), labelled `/Services` (`SectionLabel`), with the lead and actions on the right from `md`. The hero is one wide rounded photo with text, artist faces and category pills over it. Services open with a photo tile per category.
-- **One file per salon:** name, brand colours, logo, hero headline and contact details live in `lib/site.ts` (`brandCss()` injects the colours in the root layout). Never hardcode the salon name or brand colours elsewhere, including emails, Razorpay Checkout, the OG image and `global-error.tsx`. The logo starts as a transparent PNG at `public/logo.png`; `npm run brand:icons` builds `public/site/wordmark-<hash>.png` (header), `public/site/mark-<hash>.png` (admin tile, `<BrandMark>`) and `app/icon.png` / `app/apple-icon.png` from it, and updates `logo` in `lib/site.ts`. The hash in the names keeps caches (Next image cache, browsers, Cloudflare) from showing a previous logo after a deploy.
-- **Demo mode** (`NEXT_PUBLIC_DEMO_MODE=1`, `lib/demo.ts`): a "demo / test payments" strip on every page (in the admin it sits at the top of the content column, so the sticky full-height sidebar isn't pushed below the screen) and Razorpay test hints at checkout. For the sales demo only, never for a real salon. Demo bookings' payments use fake ids (`pay_demo…`) that Razorpay doesn't know, so in demo mode their refunds complete inside the app without calling Razorpay (`isSamplePayment` in `lib/demo.ts`); a real test-mode booking still refunds through Razorpay.
+- **One folder per salon:** name, brand colours, logo, hero headline and contact details live in `salons/<salon>/site.ts` (fields explained in `lib/salon-config.ts`). Code reads them as `site` from `@/lib/site` (`brandCss()` injects the colours in the root layout). Never hardcode the salon name, city or brand colours elsewhere, including emails, Razorpay Checkout, the OG image and `global-error.tsx`. The logo starts as a transparent PNG at `salons/<salon>/logo.png`; `npm run brand:icons -- <salon>` builds the header wordmark, admin mark and icons next to it and writes `logo.ts`. They're static imports, so Next names the served files by content and a new logo never shows an old cached one.
+- **Demo mode** (`features.demoMode` in `salons/demo/site.ts`, `lib/demo.ts`): a "demo / test payments" strip on every page (in the admin it sits at the top of the content column, so the sticky full-height sidebar isn't pushed below the screen) and Razorpay test hints at checkout. For the sales demo only, never for a real salon. Demo bookings' payments use fake ids (`pay_demo…`) that Razorpay doesn't know, so in demo mode their refunds complete inside the app without calling Razorpay (`isSamplePayment` in `lib/demo.ts`); a real test-mode booking still refunds through Razorpay.
 - The admin/staff dark-mode and sidebar-collapse script runs once from the root layout `<head>` (`lib/admin-theme.ts`), never from a nested layout: React re-renders those on the client, where inline scripts don't run. The collapsed desktop sidebar is `<html data-sidebar-collapsed>`; style it with the `rail:` variant (only inside the desktop `[data-rail]` sidebar, never the mobile drawer). It toggles from the page header button, a click on the sidebar's edge, or ⌘B / Ctrl B. Collapsing animates only the aside's width: the panel inside keeps its full width, icons stay put and text fades (`FADE` in `admin-shell.tsx`), so keep new sidebar rows on that pattern.
 - The day calendar is **live**: it polls `GET /api/admin/schedule/version` (a fingerprint from `getScheduleVersion` in `server/admin/bookings.ts`) every 15s while the tab is visible and calls `router.refresh()` when it changes, never mid-drag. Anything new that shows on the calendar must also change that fingerprint.
 - Every admin/staff segment has a `loading.tsx`, so a click shows a skeleton instantly while the page's data loads. Add one to any new route group.
@@ -351,7 +356,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 
 - **Read before writing.** Check existing code and this file before adding anything new.
 - Stay inside the requested task and phase. If you notice something else worth doing, mention it; don't do it.
-- Never run destructive commands against a real database (drop, truncate, mass delete), never touch production, and never commit secrets. **One `DATABASE_URL`** (the Supabase demo database, laptop and server alike) is used by the app, migrations, seed and `admin:create-user`. Tests use only the local `DATABASE_URL_TEST` / `DATABASE_MIGRATION_URL_TEST`, and `vitest.config.mts` refuses to start unless both are a local `*_test` database. The demo connects as Supabase's `postgres` user; a real salon should get a separate app user that can't change the schema.
+- Never run destructive commands against a real database (drop, truncate, mass delete), never touch production, and never commit secrets. **On the laptop, one `DATABASE_URL`** (the Supabase demo database, also used by the demo on the server) is used by the app, migrations, seed and `admin:create-user`. Tests use only the local `DATABASE_URL_TEST` / `DATABASE_MIGRATION_URL_TEST`, and `vitest.config.mts` refuses to start unless both are a local `*_test` database. The demo connects as Supabase's `postgres` user; client salons get a separate app user that can't change the schema (`deploy/new-salon.sh`).
 - Do not commit or push unless asked.
 - When unsure about a business rule (pricing, refunds, cancellations, staff permissions), **ask** rather than invent one.
 - At the end of a task, report: what changed, how you verified it (commands + results), and anything left undone.
@@ -366,3 +371,17 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - **Phase 3 — Growth:** seniority pricing, reports, multi-technician simultaneous bookings.
 
 Build only what belongs to the current phase.
+
+---
+
+## 15. Many salons, one codebase
+
+*(Decided by the owner, 2026-12-15: a separate site per client on a monthly retainer, not a shared multi-tenant app.)*
+
+- **Never copy the code or keep a branch per salon.** `main` is what every salon runs; a branch is only for work in progress.
+- **Which salon** is fixed at build time by `SALON` (default `demo`): `next.config.ts` points `@salon/site` at `salons/<SALON>/site.ts`, so one salon's details never end up in another's site. Don't import from `salons/` directly; use `site` from `@/lib/site`.
+- **A feature only some salons want** gets a switch in `SalonFeatures` (`lib/salon-config.ts`), built once and turned on per salon. Check it on the server as well as in the UI. Don't write `if (salon === "…")`.
+- Things the owner edits day to day (prices, staff, photos, settings) belong in the admin and database, not in `salons/`.
+- **Nothing about one salon goes in shared code, the starter data or another salon's folder.** No secrets in `salons/`: those are in the server's `~/salons/<salon>/.env.production.local`.
+- **Migrations** run on each salon's database when it's deployed, before the switch, so they must also work with the release that's still live (add first, remove in a later release).
+- `tests/lib/salons.test.ts` checks every salon's file (colours, readable buttons, demo mode off). Other tests run as the demo salon.

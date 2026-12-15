@@ -1,9 +1,10 @@
+import { site } from "./site";
+
 /**
- * Demo mode (NEXT_PUBLIC_DEMO_MODE=1): for the sales demo only. Shows a slim "demo" strip on every
- * page and test-payment hints at checkout. Never set it for a real salon. Public by design: it's
- * read in the browser and contains no secret.
+ * Demo mode (`features.demoMode` in the salon's file): for the sales demo only. Shows a slim "demo"
+ * strip on every page and test-payment hints at checkout. Never turn it on for a real salon.
  */
-export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+export const DEMO_MODE = site.features.demoMode;
 
 /**
  * Sample bookings from `npm run db:demo` carry made-up Razorpay ids (`pay_demo…`) that Razorpay

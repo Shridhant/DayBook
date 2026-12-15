@@ -1,31 +1,38 @@
 #!/usr/bin/env bash
 # Safe deploys for the Daybook VPS (DEPLOY.md, "Updating"). Run on the server:
 #
-#   bash ~/daybook/deploy/deploy.sh            build the latest main and switch to it
-#   bash ~/daybook/deploy/deploy.sh rollback   switch back to the release before the live one
+#   bash ~/daybook/deploy/deploy.sh <salon>            build the latest main and switch that salon to it
+#   bash ~/daybook/deploy/deploy.sh <salon> rollback   switch it back to the release before the live one
 #
-# Every deploy is a fresh checkout in ~/daybook-releases/<time>-<commit>, and ~/daybook is a
-# symlink to the live one, which PM2 runs from. A new release goes live only after it has built
-# and served its pages (scripts and styles included) on a spare port, so a failed build never
-# touches the running site. If the restarted app then doesn't answer, it switches straight back.
+# Only that salon's site changes. Without a name it's the demo. (Where each one lives: lib.sh.)
+#
+# Every deploy is a fresh checkout in the salon's releases folder, <time>-<commit>, and its
+# "current" link (~/daybook for the demo) points at the live one, which PM2 runs from. A new
+# release goes live only after it has built and served its pages (scripts and styles included) on a
+# spare port, so a failed build never touches the running site. If the restarted app then doesn't
+# answer, it switches straight back.
 set -euo pipefail
 
-CURRENT="${DAYBOOK_CURRENT:-$HOME/daybook}"
-RELEASES="${DAYBOOK_RELEASES:-$HOME/daybook-releases}"
-SHARED_ENV="${DAYBOOK_ENV_FILE:-$HOME/daybook-shared/.env.production.local}"
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
+. "$HERE/lib.sh"
+
+case "${1:-deploy}" in
+  deploy | rollback) use_salon demo ;;
+  *)
+    use_salon "$1"
+    shift
+    ;;
+esac
+ACTION="${1:-deploy}"
+
+REPO="${REPO:-$(git -C "$HERE" remote get-url origin)}"
 BRANCH="${BRANCH:-main}"
-LIVE_PORT=3100
 CHECK_PORT="${CHECK_PORT:-3199}"
 KEEP=3 # releases kept on disk, the live one included
-FIRST="00000000-000000-first" # the old single checkout, adopted on the first run
+FIRST="00000000-000000-first" # the demo's old single checkout, adopted on the first run
 
-log() { printf '\n==> %s\n' "$*"; }
-die() {
-  printf '\nFAILED: %s\n' "$*" >&2
-  exit 1
-}
-
-LOCK="$RELEASES/.deploying"
+# One deploy at a time for the whole server: they share the check port, and a build needs the memory.
+LOCK="$HOME/.daybook-deploying"
 CHECK_PID=""
 INCOMING=""
 cleanup() {
@@ -40,7 +47,8 @@ take_lock() {
   trap cleanup EXIT
 }
 
-live_release() { (cd "$CURRENT" && pwd -P); }
+# The live release's folder, or nothing before a salon's first deploy.
+live_release() { if [ -e "$CURRENT" ]; then (cd "$CURRENT" && pwd -P); fi; }
 
 # Release folders, oldest first. The names start with the time, so they sort by age.
 releases() { ls -1d "$RELEASES"/*/ 2>/dev/null | sed 's:/$::' | sort; }
@@ -54,7 +62,7 @@ release_before() {
   printf '%s' "$prev"
 }
 
-# One step: the link is renamed over the old one, so ~/daybook never points nowhere.
+# One step: the link is renamed over the old one, so it never points nowhere.
 # (`mv -T` is GNU; the fallback only exists so the script can be tried on a Mac.)
 point_current_to() {
   ln -sfn "$1" "$CURRENT.new"
@@ -66,8 +74,8 @@ point_current_to() {
 
 # Re-registered rather than restarted, so PM2 can't keep paths from the previous release.
 restart_app() {
-  pm2 delete daybook >/dev/null 2>&1 || true
-  pm2 start "$CURRENT/ecosystem.config.cjs"
+  pm2 delete "$APP" >/dev/null 2>&1 || true
+  SALON="$SALON" DAYBOOK_CURRENT="$CURRENT" DAYBOOK_APP="$APP" DAYBOOK_PORT="$LIVE_PORT" pm2 start "$CURRENT/ecosystem.config.cjs"
   pm2 save >/dev/null
 }
 
@@ -101,9 +109,9 @@ check_site() {
   done
 }
 
-# First run only: the old single checkout in ~/daybook becomes the first release.
+# The demo's first run only: the old single checkout in ~/daybook becomes the first release.
 adopt_old_checkout() {
-  if [ -L "$CURRENT" ]; then return; fi
+  if [ "$SALON" != demo ] || [ -L "$CURRENT" ]; then return; fi
   [ -d "$CURRENT" ] || die "$CURRENT not found. Set the server up first (DEPLOY.md §4)."
   local first="$RELEASES/$FIRST"
   log "First run: moving $CURRENT to $first and linking it back"
@@ -128,25 +136,43 @@ prune() {
   done
 }
 
+# Database changes in the new release, for salons whose database is on this server (the demo's are
+# applied from the laptop). Before the checks, which need the new tables; so a migration must also
+# work with the release that's still live. The database is backed up first.
+migrate() {
+  if [ ! -f "$OWNER_ENV" ]; then return; fi
+  command -v dbmate >/dev/null || die "dbmate not found (DEPLOY.md, \"Once per server\")."
+  (
+    set -a
+    . "$OWNER_ENV"
+    set +a
+    if dbmate --migrations-dir "$1/db/migrations" status --exit-code >/dev/null; then exit 0; fi
+    log "Backing up, then updating the database"
+    # Chained: bash ignores `set -e` inside a subshell that's followed by ||.
+    bash "$HERE/backup.sh" "$SALON" && dbmate --migrations-dir "$1/db/migrations" --no-dump-schema up
+  ) || die "The database update failed. The live site hasn't been switched."
+}
+
 deploy() {
   command -v pm2 >/dev/null || die "pm2 not found."
   take_lock
   adopt_old_checkout
   [ -f "$SHARED_ENV" ] || die "Missing $SHARED_ENV (the server's settings, DEPLOY.md §4)."
 
-  local live repo sha dir
+  local live sha dir still
   live=$(live_release)
-  repo="${REPO:-$(git -C "$live" remote get-url origin)}"
+  still="${live:+$(basename "$live") is still live.}"
 
   log "Fetching $BRANCH"
   INCOMING="$RELEASES/.incoming-$$"
-  git clone --quiet --depth 1 --branch "$BRANCH" "$repo" "$INCOMING"
+  git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" "$INCOMING"
   sha=$(git -C "$INCOMING" rev-parse --short HEAD)
+  [ -f "$INCOMING/salons/$SALON/site.ts" ] || die "$BRANCH has no salons/$SALON/site.ts. Push the salon's folder first (npm run salon:new)."
   # The adopted checkout never went through the checks (its build may be the broken one), so it
   # always gets a fresh build.
-  if [ "$(basename "$live")" != "$FIRST" ] && [ -z "${FORCE:-}" ] &&
+  if [ -n "$live" ] && [ "$(basename "$live")" != "$FIRST" ] && [ -z "${FORCE:-}" ] &&
     [ "$sha" = "$(git -C "$live" rev-parse --short HEAD 2>/dev/null || true)" ]; then
-    log "$sha is already live. (FORCE=1 to rebuild it anyway.)"
+    log "$SALON is already on $sha. (FORCE=1 to rebuild it anyway.)"
     return
   fi
   dir="$RELEASES/$(date +%Y%m%d-%H%M%S)-$sha"
@@ -154,17 +180,19 @@ deploy() {
   INCOMING="$dir" # removed on failure until it goes live
   ln -s "$SHARED_ENV" "$dir/.env.production.local"
 
-  log "Building $sha (the live site keeps running)"
+  log "Building $sha for $SALON (the live site keeps running)"
   # --include=dev: the build needs Tailwind and TypeScript even if the shell sets NODE_ENV.
-  (cd "$dir" && npm ci --include=dev --no-audit --no-fund && npm run build) ||
-    die "Build failed. Nothing changed: $(basename "$live") is still live."
+  (cd "$dir" && npm ci --include=dev --no-audit --no-fund && SALON="$SALON" npm run build) ||
+    die "Build failed. Nothing changed. $still"
+
+  migrate "$dir"
 
   log "Trying the new build on port $CHECK_PORT"
-  (cd "$dir" && exec node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$CHECK_PORT") >"$dir/.check.log" 2>&1 &
+  (cd "$dir" && SALON="$SALON" exec node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$CHECK_PORT") >"$dir/.check.log" 2>&1 &
   CHECK_PID=$!
   if ! check_site "$CHECK_PORT"; then
     tail -n 20 "$dir/.check.log" >&2 || true
-    die "The new build didn't serve its pages. Nothing changed: $(basename "$live") is still live."
+    die "The new build didn't serve its pages. The site wasn't switched. $still"
   fi
   kill "$CHECK_PID" 2>/dev/null || true
   wait "$CHECK_PID" 2>/dev/null || true
@@ -175,22 +203,28 @@ deploy() {
   point_current_to "$dir"
   restart_app
   if ! check_site "$LIVE_PORT"; then
+    if [ -z "$live" ]; then
+      pm2 logs "$APP" --lines 20 --nostream >&2 || true
+      pm2 delete "$APP" >/dev/null 2>&1 || true
+      rm -rf "$CURRENT" "$dir"
+      die "$SALON's first release didn't answer on port $LIVE_PORT, so it was taken down again."
+    fi
     log "The restarted app isn't serving its pages: switching back to $(basename "$live")"
     point_current_to "$live"
     restart_app
     rm -rf "$dir" # so a later rollback can't land on it
-    check_site "$LIVE_PORT" || die "$(basename "$live") isn't answering either. See: pm2 logs daybook"
-    die "Rolled back to $(basename "$live"), which is serving again. See: pm2 logs daybook"
+    check_site "$LIVE_PORT" || die "$(basename "$live") isn't answering either. See: pm2 logs $APP"
+    die "Rolled back to $(basename "$live"), which is serving again. See: pm2 logs $APP"
   fi
 
   prune "$dir" "$live"
-  log "Live: $(basename "$dir")"
+  log "$SALON is live on $(basename "$dir")"
 }
 
 rollback() {
   command -v pm2 >/dev/null || die "pm2 not found."
   take_lock
-  [ -L "$CURRENT" ] || die "$CURRENT isn't a release link yet: deploy once first."
+  [ -L "$CURRENT" ] || die "$SALON has no releases yet: deploy it once first."
   local live prev
   live=$(live_release)
   prev=$(release_before "$live")
@@ -203,14 +237,14 @@ rollback() {
     log "$(basename "$prev") isn't serving its pages: switching back to $(basename "$live")"
     point_current_to "$live"
     restart_app
-    check_site "$LIVE_PORT" || die "$(basename "$live") isn't answering either. See: pm2 logs daybook"
-    die "Rollback undone: $(basename "$live") is serving again. See: pm2 logs daybook"
+    check_site "$LIVE_PORT" || die "$(basename "$live") isn't answering either. See: pm2 logs $APP"
+    die "Rollback undone: $(basename "$live") is serving again. See: pm2 logs $APP"
   fi
-  log "Live: $(basename "$prev")"
+  log "$SALON is live on $(basename "$prev")"
 }
 
-case "${1:-deploy}" in
+case "$ACTION" in
   deploy) deploy ;;
   rollback) rollback ;;
-  *) die "Usage: deploy.sh [deploy|rollback]" ;;
+  *) die "Usage: deploy.sh <salon> [rollback]" ;;
 esac

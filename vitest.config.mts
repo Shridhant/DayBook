@@ -19,6 +19,8 @@ for (const name of ["DATABASE_URL_TEST", "DATABASE_MIGRATION_URL_TEST"]) {
 export default defineConfig({
   resolve: {
     alias: {
+      // Tests always run as the demo salon.
+      "@salon/site": fileURLToPath(new URL("./salons/demo/site.ts", import.meta.url)),
       "@": fileURLToPath(new URL(".", import.meta.url)),
       // `server-only` throws outside Next's server bundle; it's a no-op for tests.
       "server-only": fileURLToPath(new URL("./tests/server-only-stub.ts", import.meta.url)),

@@ -400,7 +400,7 @@ export const staggerDelay = (i: number) => Math.min(i, 20) * 0.015
 
 Brand colours: **Pampas `#FDFDFC`** (background), **Ebony `#111827`** (text), **Hollywood Cerise `#FF00AA`** (accent).
 
-> **Per-salon rebrand:** the four brand tokens (`--brand`, `--accent`, `--accent-hover`, `--accent-soft`) are set from `site.colors` in `lib/site.ts`, which overrides the defaults below for light and dark mode. Change colours there, not in `globals.css`. Keep `accent` dark enough for white button text (4.5:1).
+> **Per-salon rebrand:** the four brand tokens (`--brand`, `--accent`, `--accent-hover`, `--accent-soft`) are set from `colors` in the salon's `salons/<salon>/site.ts`, which overrides the defaults below for light and dark mode. Change colours there, not in `globals.css`. Keep `accent` dark enough for white button text (4.5:1).
 
 ### Accessibility rule for the accent
 
