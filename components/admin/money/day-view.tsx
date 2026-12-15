@@ -1,15 +1,15 @@
-import { Banknote, HandCoins, ReceiptText, Wallet } from "lucide-react";
+import { Banknote, ChevronDown, HandCoins, ReceiptText, TriangleAlert, Wallet } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
-import { Alert } from "@/components/ui/alert";
 import { Code } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { EmptyState, Section, Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { PAYMENT_LABEL, type PaymentMethod } from "@/lib/billing";
 import { TIPS_PAYOUT_LABEL } from "@/lib/drawer";
 import { formatINR } from "@/lib/money";
 import { formatDate, formatInstantTime, toIst, type DateKey } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import type { BillRow, DayMoney, TipsOwed } from "@/server/money";
+import type { BillRow, DayMoney, NotBilled, TipsOwed } from "@/server/money";
 import { CloseDayForm, PayTipsButton, RecountButton } from "./money-actions";
 
 /** End of day: what the day's bills took, the cash drawer count, tips and the bills themselves. */
@@ -20,20 +20,7 @@ export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney
 
   return (
     <div className="space-y-4">
-      {day.notBilled.length > 0 && (
-        <Alert size="app" tone="warning" title={`${day.notBilled.length} visit${day.notBilled.length === 1 ? " hasn't" : "s haven't"} been billed`} className="print:hidden">
-          <ul className="mt-1 space-y-0.5">
-            {day.notBilled.map((n) => (
-              <li key={n.id}>
-                <Link href={`/admin/bookings/${n.id}/checkout`} className="font-medium text-accent-hover underline-offset-2 hover:underline">
-                  {n.customerName}
-                </Link>{" "}
-                · {formatInstantTime(n.startsAt)} with {n.staffName}
-              </li>
-            ))}
-          </ul>
-        </Alert>
-      )}
+      {day.notBilled.length > 0 && <NotBilledVisits visits={day.notBilled} date={day.date} />}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
@@ -182,6 +169,56 @@ export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * Visits still to check out: one line until opened, so a busy day's list never pushes the figures
+ * off the screen. The name opens the booking (to mark a no-show); the button goes to checkout.
+ */
+function NotBilledVisits({ visits, date }: { visits: NotBilled[]; date: DateKey }) {
+  const one = visits.length === 1;
+  return (
+    <details className="group card overflow-hidden" data-print-hide>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 bg-warning/8 px-4 py-3 text-[13px] outline-none focus-visible:ring-3 focus-visible:ring-accent/25 focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+        <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">
+            {visits.length} visit{one ? "" : "s"} not checked out yet
+          </span>
+          <span className="block text-muted">{one ? "It has" : "They have"} no bill, so the figures below leave {one ? "it" : "them"} out.</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 font-medium">
+          <span className="group-open:hidden">Show</span>
+          <span className="hidden group-open:inline">Hide</span>
+          <ChevronDown aria-hidden className="size-4 text-muted transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+        </span>
+      </summary>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-muted">
+        Check out takes the payment and makes the bill. If the customer didn&apos;t come, open the booking by their name and mark a no-show.
+      </p>
+      <ul className="thin-scroll max-h-96 divide-y divide-line overflow-y-auto border-t border-line">
+        {visits.map((v) => (
+          <li key={v.id} className="flex items-center gap-3 px-4 py-2 text-[13px]">
+            <span className="w-16 shrink-0 text-muted tabular-nums">{formatInstantTime(v.startsAt)}</span>
+            <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
+              <Link href={`/admin/today?date=${date}&booking=${v.id}`} className="block truncate font-medium hover:underline sm:w-44 sm:shrink-0">
+                {v.customerName}
+              </Link>
+              <span className="block text-muted">
+                with {v.staffName}
+                {v.status === "completed" && " · marked done"}
+              </span>
+            </span>
+            <Button asChild>
+              <Link href={`/admin/bookings/${v.id}/checkout`} aria-label={`Check out ${v.customerName}`}>
+                Check out
+              </Link>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
