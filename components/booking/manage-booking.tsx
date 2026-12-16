@@ -246,6 +246,7 @@ function Reschedule({
       <div className="mt-6">
         <TimeStep
           location={location}
+          studio={booking.place.several ? booking.place.name : undefined}
           bookingWindowDays={bookingWindowDays}
           serviceIds={serviceIds}
           staffId={anyArtist ? null : booking.staff.id}

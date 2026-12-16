@@ -13,6 +13,7 @@ import {
   type RazorpayPayment,
 } from "@/lib/razorpay";
 import { onBookingConfirmed, onPaymentNeedsReview } from "./notifications";
+import { lacksTravelTime } from "./travel";
 
 /**
  * Payments (AGENTS.md §7 "Payments"). Two entry points confirm bookings:
@@ -108,6 +109,7 @@ export type PaymentOutcome =
   | "unknown_order"; // not one of ours
 
 const BLOCKED_BY_OTHER_BOOKING = "23P01";
+class SlotGone extends Error {}
 
 export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome: PaymentOutcome; code: string | null }> {
   if (!payment.order_id) return { outcome: "unknown_order", code: null };
@@ -171,20 +173,24 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
       return result("needs_review");
     }
 
-    const [booking] = await tx<{ status: string }[]>`
-      select status from bookings where id = ${row.booking_id} for update`;
+    const [booking] = await tx<{ status: string; lapsed: boolean; staffId: string; locationId: string; startsAt: Date; endsAt: Date }[]>`
+      select status, (status <> 'pending' or hold_expires_at <= now()) as lapsed, staff_id as "staffId", location_id as "locationId",
+             starts_at as "startsAt", ends_at as "endsAt"
+      from bookings where id = ${row.booking_id} for update`;
 
     if (booking.status === "confirmed" || booking.status === "completed") return result("already_confirmed");
 
     if (booking.status === "pending" || booking.status === "expired") {
-      // A late payment for an expired hold still confirms if nobody has taken the slot since.
+      // A late payment for an expired hold still confirms if nobody has taken the slot since, or
+      // booked the artist at another studio too close to it.
       try {
+        if (booking.lapsed && (await lacksTravelTime(tx, { ...booking, bookingId: row.booking_id }))) throw new SlotGone();
         await tx.savepoint((sp) => sp`
           update bookings set status = 'confirmed', hold_expires_at = null where id = ${row.booking_id}`);
         await onBookingConfirmed(tx, row.booking_id);
         return result("confirmed");
       } catch (error) {
-        if (!(error instanceof postgres.PostgresError && error.code === BLOCKED_BY_OTHER_BOOKING)) throw error;
+        if (!(error instanceof SlotGone || (error instanceof postgres.PostgresError && error.code === BLOCKED_BY_OTHER_BOOKING))) throw error;
       }
     }
 

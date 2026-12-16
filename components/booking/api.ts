@@ -45,7 +45,7 @@ export type SlotDto = { minutes: number; label: string; startsAt: string };
 export type AvailabilityDto = {
   date: string;
   durationMin: number;
-  closedReason: "past" | "outside_window" | "closed" | "no_staff" | null;
+  closedReason: "past" | "outside_window" | "closed" | "paused" | "no_staff" | null;
   slots: SlotDto[];
 };
 

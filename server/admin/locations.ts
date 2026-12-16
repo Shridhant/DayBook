@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import { sql } from "@/lib/db";
 import { ADMIN_LOCATION_COOKIE } from "@/lib/locations";
+import { toPause, type OnlinePause } from "@/lib/pause";
+import { istToday, type DateKey } from "@/lib/time";
 import type { AdminUser } from "./auth";
 import { isAtLocation } from "./bookings";
 import { AdminError, notFound, refreshPublic } from "./http";
@@ -28,27 +30,37 @@ export type AdminLocation = {
   active: boolean;
   /** In the studio's own booking link, /book?studio=<slug>. */
   slug: string;
+  /** Online booking is paused (a finished pause counts as none). */
+  pause: OnlinePause | null;
 };
 
 export const listLocations = cache(async (): Promise<AdminLocation[]> => {
-  return sql<AdminLocation[]>`
+  const rows = await sql<(Omit<AdminLocation, "pause"> & { online_paused: boolean; online_paused_until: DateKey | null })[]>`
     select id, name, address, phone, whatsapp, maps_url as "mapsUrl", gstin, billing_address as "billingAddress",
-           invoice_prefix as "invoicePrefix", cash_float_paise as "cashFloatPaise", active, slug
+           invoice_prefix as "invoicePrefix", cash_float_paise as "cashFloatPaise", active, slug,
+           online_paused, to_char(online_paused_until, 'YYYY-MM-DD') as online_paused_until
     from locations order by active desc, sort_order, created_at, id`;
+  const today = istToday();
+  return rows.map(({ online_paused, online_paused_until, ...l }) => ({
+    ...l,
+    pause: toPause(online_paused && (online_paused_until === null || online_paused_until >= today), online_paused_until),
+  }));
 });
 
 export type LocationOption = { id: string; name: string; active: boolean };
+/** A studio on screen also says whether its online booking is paused. */
+export type ScopeLocation = LocationOption & { pause: OnlinePause | null };
 
 export type AdminScope = {
   /** The studio on screen. */
-  current: LocationOption;
+  current: ScopeLocation;
   /** Studios this person may see, open ones first. */
-  options: LocationOption[];
+  options: ScopeLocation[];
   /** The salon has several studios, so screens say which one things are at. */
   several: boolean;
 };
 
-const toOption = ({ id, name, active }: AdminLocation): LocationOption => ({ id, name, active });
+const toOption = ({ id, name, active, pause }: AdminLocation): ScopeLocation => ({ id, name, active, pause });
 
 /** The studio this person is looking at: their own if they're kept to one, else the one picked in the sidebar. */
 export async function getAdminScope(user: AdminUser): Promise<AdminScope> {
@@ -82,7 +94,7 @@ export async function assertBookingAccess(user: AdminUser, bookingId: string): P
 /** A front desk login kept to one studio manages leave only for artists who work there. */
 export async function assertArtistAccess(user: AdminUser, staffId: string): Promise<void> {
   if (!user.locationId) return;
-  const [row] = await sql`select 1 from staff_shifts where staff_id = ${staffId} and location_id = ${user.locationId}`;
+  const [row] = await sql`select 1 where staff_works_at(${staffId}, ${user.locationId})`;
   if (!row) throw notFound("Artist");
 }
 
@@ -93,13 +105,42 @@ export async function assertLeaveAccess(user: AdminUser, leaveId: string): Promi
   await assertArtistAccess(user, row.staff_id);
 }
 
+/* ---------- Pausing online bookings (owner and front desk) ---------- */
+
+/** "today" and "until" end by themselves after that day; "open" lasts until someone turns it off. */
+export type PauseInput = { mode: "today" | "open" | "off" } | { mode: "until"; date: DateKey };
+
+/**
+ * Stops customers booking online at one studio, or every studio (`locationId` null). Bookings
+ * already made stay, a customer who is paying can finish, and the front desk can still book.
+ */
+export async function setOnlinePause(locationId: string | null, input: PauseInput, now = new Date()): Promise<void> {
+  const today = istToday(now);
+  if (input.mode === "until" && input.date < today) throw new AdminError(400, "invalid_date", "Pick today or a later date.", "date");
+  const until = input.mode === "today" ? today : input.mode === "until" ? input.date : null;
+  await sql`
+    update locations set online_paused = ${input.mode !== "off"}, online_paused_until = ${until}
+    ${locationId ? sql`where id = ${locationId}` : sql``}`;
+  refreshPublic("catalog");
+}
+
+/** Minutes an artist needs between bookings at two studios. */
+export async function getStudioTravelMin(): Promise<number> {
+  const [row] = await sql<{ minutes: number }[]>`select studio_travel_min as minutes from settings`;
+  return row.minutes;
+}
+
+export async function setStudioTravelMin(minutes: number): Promise<void> {
+  await sql`update settings set studio_travel_min = ${minutes}`;
+}
+
 /* ---------- Setting up a new studio ---------- */
 
 /** Artists customers could book there: on the roster, with a shift and a service. */
 const bookableArtists = (locationId: string) => sql`
   select count(*)::int from staff st
   where st.active
-    and exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})
+    and staff_works_at(st.id, ${locationId})
     and exists (select 1 from staff_services ss join services sv on sv.id = ss.service_id and sv.active where ss.staff_id = st.id)`;
 
 export type StudioSetup = { address: string | null; openDays: number; artists: number };
@@ -124,7 +165,7 @@ export async function getStudioHours(locationId: string): Promise<StudioHours> {
 
 /* ---------- Editing (owner) ---------- */
 
-export type LocationInput = Omit<AdminLocation, "id" | "active" | "slug">;
+export type LocationInput = Omit<AdminLocation, "id" | "active" | "slug" | "pause">;
 
 /** A bill number already given out by one studio can't start again at another: numbers are unique salon-wide. */
 async function assertFreePrefix(prefix: string | null, exceptId: string | null) {

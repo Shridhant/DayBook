@@ -66,6 +66,9 @@ export async function createHold(request: HoldRequest): Promise<Hold> {
   });
   const slot = availability.slots.find((s) => s.minutes === request.startMinutes);
   if (!slot) {
+    if (availability.closedReason === "paused") {
+      throw new HoldError("slot_unavailable", "Online booking was just paused for that day. Please pick another day, or call or WhatsApp us.");
+    }
     throw new HoldError("slot_unavailable", "That time is no longer available. Please pick another slot.");
   }
 

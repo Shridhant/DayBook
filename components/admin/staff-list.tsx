@@ -31,6 +31,8 @@ export function StaffList({ staff: everyone, canEdit, studios, at }: { staff: St
   const staff = here ? everyone.filter((s) => s.locationIds.includes(here) || s.locationIds.length === 0) : everyone;
   const others = here ? everyone.filter((s) => s.active && !s.locationIds.includes(here)) : [];
   const daysOf = (s: StaffListItem) => (here ? [...new Set(s.shifts.filter((x) => x.locationId === here).map((x) => x.weekday))] : s.workDays);
+  // Switched off online at the studio on screen, or everywhere they work.
+  const offline = (s: StaffListItem) => (here ? s.onlineOffAt.includes(here) : s.onlineOffAt.length > 0 && s.locationIds.every((id) => s.onlineOffAt.includes(id)));
   const [name, setName] = useState("");
   const [specialties, setSpecialties] = useState("");
 
@@ -110,7 +112,7 @@ export function StaffList({ staff: everyone, canEdit, studios, at }: { staff: St
                   <td className="td tabular-nums">{s.skillCount}</td>
                   <td className="td">
                     <span className="flex flex-wrap gap-1">
-                      {s.active ? <Chip tone="success">Bookable</Chip> : <Chip>Not bookable</Chip>}
+                      {!s.active ? <Chip>Not bookable</Chip> : offline(s) ? <Chip>Front desk only</Chip> : <Chip tone="success">Bookable</Chip>}
                       {s.showOnWebsite ? <Chip tone="accent">On website</Chip> : <Chip>Hidden</Chip>}
                     </span>
                   </td>

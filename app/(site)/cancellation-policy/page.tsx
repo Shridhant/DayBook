@@ -36,8 +36,8 @@ export default async function CancellationPolicyPage() {
       <p>
         Use the <strong>Manage booking</strong> link in your confirmation email (also shown on the confirmation screen after you book).
         It lets you cancel any time before your appointment, and change the time up to {hours} hours before (at most twice per
-        booking). If you cancel in time, the refund starts automatically. You can also contact us with your booking reference (it
-        starts with &quot;DB-&quot;):
+        booking). If you cancel in time, the refund starts automatically. On days when we&apos;ve paused online booking, contact us to
+        change your time instead. You can also contact us with your booking reference (it starts with &quot;DB-&quot;):
       </p>
       <ContactLines />
 

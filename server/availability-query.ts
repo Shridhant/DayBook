@@ -1,5 +1,6 @@
 import "server-only";
 import { sql } from "@/lib/db";
+import { isPausedOn, toPause } from "@/lib/pause";
 import { istDayRange, timeToMinutes, weekdayOf, type DateKey } from "@/lib/time";
 import {
   computeSlots,
@@ -47,7 +48,10 @@ export async function getAvailability(params: {
   ignoreHoldsOfPhone?: string;
   /** A booking being moved: its current time mustn't block the new one (customer reschedule). */
   ignoreBookingId?: string;
-  /** Admin bookings (walk-ins, phone): no lead time and a long window; everything else still applies. */
+  /**
+   * Admin bookings (walk-ins, phone): no lead time, a long window, and pauses and "bookable
+   * online" don't apply, because those are only about customers. Everything else does.
+   */
   forAdmin?: boolean;
   now?: Date;
 }): Promise<AvailabilityResult> {
@@ -56,15 +60,17 @@ export async function getAvailability(params: {
   const weekday = weekdayOf(date);
   const day = istDayRange(date);
 
-  const [[settings], services, hours, [closure]] = await Promise.all([
-    sql<{ slot_interval_min: number; lead_time_min: number; booking_window_days: number }[]>`
-      select slot_interval_min, lead_time_min, booking_window_days from settings`,
+  const [[settings], services, hours, [closure], [studio]] = await Promise.all([
+    sql<{ slot_interval_min: number; lead_time_min: number; booking_window_days: number; studio_travel_min: number }[]>`
+      select slot_interval_min, lead_time_min, booking_window_days, studio_travel_min from settings`,
     sql<{ id: string; duration_min: number }[]>`
       select id, duration_min from services where active and id in ${sql(serviceIds)}`,
     sql<{ opens_at: string; closes_at: string }[]>`
       select opens_at, closes_at from opening_hours where location_id = ${locationId} and weekday = ${weekday}`,
     sql<{ id: string }[]>`select id from salon_closures
       where date = ${date} and (location_id is null or location_id = ${locationId})`,
+    sql<{ online_paused: boolean; online_paused_until: DateKey | null }[]>`
+      select online_paused, to_char(online_paused_until, 'YYYY-MM-DD') as online_paused_until from locations where id = ${locationId}`,
   ]);
 
   if (services.length !== serviceIds.length) {
@@ -72,18 +78,21 @@ export async function getAvailability(params: {
   }
   const durationMin = services.reduce((sum, s) => sum + s.duration_min, 0);
 
+  // Customers can't pick artists switched off online at this studio.
+  const pickable = forAdmin ? sql`` : sql`and not exists (select 1 from staff_online_off o where o.staff_id = st.id and o.location_id = ${locationId})`;
+
   // Active technicians qualified for every selected service.
   const qualified = await sql<{ id: string; sort_order: number }[]>`
     select st.id, st.sort_order
     from staff st
     join staff_services ss on ss.staff_id = st.id
-    where st.active and ss.service_id in ${sql(serviceIds)}
+    where st.active and ss.service_id in ${sql(serviceIds)} ${pickable}
       ${staffId ? sql`and st.id = ${staffId}` : sql``}
     group by st.id, st.sort_order
     having count(distinct ss.service_id) = ${serviceIds.length}`;
 
   if (staffId && qualified.length === 0) {
-    const [exists] = await sql`select 1 from staff where id = ${staffId} and active`;
+    const [exists] = await sql`select 1 from staff st where st.id = ${staffId} and st.active ${pickable}`;
     throw exists
       ? new AvailabilityError("staff_not_qualified", "This artist doesn't offer all the selected services.")
       : new AvailabilityError("unknown_staff", "This artist isn't available.");
@@ -95,11 +104,11 @@ export async function getAvailability(params: {
       ? [[], [], []]
       : await Promise.all([
           sql<{ staff_id: string; starts_at: string; ends_at: string }[]>`
-            select staff_id, starts_at, ends_at from staff_shifts
-            where location_id = ${locationId} and weekday = ${weekday} and staff_id in ${sql(staffIds)}`,
+            select staff_id, starts_at, ends_at from staff_shifts_on(${date})
+            where location_id = ${locationId} and staff_id in ${sql(staffIds)}`,
           // At any studio: an artist can only be in one place at a time.
-          sql<{ staff_id: string; starts_at: Date; ends_at: Date; status: BookingStatus; hold_expires_at: Date | null }[]>`
-            select staff_id, starts_at, ends_at, status, hold_expires_at from bookings
+          sql<{ staff_id: string; location_id: string; starts_at: Date; ends_at: Date; status: BookingStatus; hold_expires_at: Date | null }[]>`
+            select staff_id, location_id, starts_at, ends_at, status, hold_expires_at from bookings
             where staff_id in ${sql(staffIds)}
               and status in ('pending', 'confirmed', 'completed')
               and starts_at < ${day.end} and ends_at > ${day.start}
@@ -123,7 +132,13 @@ export async function getAvailability(params: {
       .map((sh) => ({ start: timeToMinutes(sh.starts_at), end: timeToMinutes(sh.ends_at) })),
     bookings: bookings
       .filter((b) => b.staff_id === s.id)
-      .map((b) => ({ start: b.starts_at, end: b.ends_at, status: b.status, holdExpiresAt: b.hold_expires_at })),
+      .map((b) => ({
+        start: b.starts_at,
+        end: b.ends_at,
+        status: b.status,
+        holdExpiresAt: b.hold_expires_at,
+        gapMin: b.location_id === locationId ? 0 : settings.studio_travel_min,
+      })),
     leave: leave.filter((l) => l.staff_id === s.id).map((l) => ({ start: l.starts_at, end: l.ends_at })),
   }));
 
@@ -142,6 +157,7 @@ export async function getAvailability(params: {
     },
     openingHours: opening,
     closed: Boolean(closure),
+    paused: !forAdmin && isPausedOn(toPause(studio?.online_paused ?? false, studio?.online_paused_until ?? null), date),
     staff,
   });
 

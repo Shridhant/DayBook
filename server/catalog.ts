@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { sql } from "@/lib/db";
+import { toPause, type OnlinePause } from "@/lib/pause";
 import { locationContact, type LocationContact, type LocationContactRow } from "@/lib/locations";
 import { timeToMinutes, type Weekday } from "@/lib/time";
 
@@ -36,6 +37,8 @@ export type CatalogLocation = {
   openingHours: Partial<Record<Weekday, { opens: number; closes: number }>>;
   /** Upcoming whole-day closures here, "YYYY-MM-DD". */
   closures: string[];
+  /** Online booking is paused here (lib/pause.ts). May already be over: compare it with today. */
+  pause: OnlinePause | null;
 };
 
 export type CatalogStaff = {
@@ -45,8 +48,10 @@ export type CatalogStaff = {
   specialties: string | null;
   photoPath: string | null;
   serviceIds: string[];
-  /** Studios they have shifts at. */
+  /** Studios they work at, in their usual week or on a day still to come. */
   locationIds: string[];
+  /** Studios where customers can't pick them online; the front desk still can. */
+  onlineOffAt: string[];
 };
 
 /** An artist shown on the website (team section, hero faces); `bookable` = takes online bookings. */
@@ -63,7 +68,7 @@ export type Catalog = {
   /** `imagePath`: cover photo; categories with one are shown as photo tiles on the landing page. */
   categories: { id: string; slug: string; name: string; imagePath: string | null }[];
   services: CatalogService[];
-  /** Bookable artists (booking flow). */
+  /** Artists who take bookings, also the ones switched off online (`menuAt` leaves those out for customers). */
   staff: CatalogStaff[];
   /** Artists shown on the website, bookable or not (staff.show_on_website). */
   team: CatalogTeamMember[];
@@ -78,7 +83,7 @@ export async function getCatalog(): Promise<Catalog> {
   cacheLife("hours");
   cacheTag(CATALOG_TAG);
 
-  const [categories, services, staff, team, skills, hours, closures, [settings], locations, prices, works] = await Promise.all([
+  const [categories, services, staff, team, skills, hours, closures, [settings], locations, prices, works, onlineOff] = await Promise.all([
     sql<{ id: string; slug: string; name: string; imagePath: string | null }[]>`
       select id, slug, name, image_path as "imagePath" from service_categories
       where exists (select 1 from services s where s.category_id = service_categories.id and s.active)
@@ -103,13 +108,24 @@ export async function getCatalog(): Promise<Catalog> {
       where date >= (now() at time zone 'Asia/Kolkata')::date - 1 order by date`,
     sql<{ booking_window_days: number; cancel_window_hours: number }[]>`
       select booking_window_days, cancel_window_hours from settings`,
-    sql<(LocationContactRow & { id: string; slug: string; name: string; only: boolean })[]>`
-      select id, slug, name, address, phone, whatsapp, maps_url, (select count(*) = 1 from locations where active) as only
+    sql<(LocationContactRow & { id: string; slug: string; name: string; only: boolean; online_paused: boolean; online_paused_until: string | null })[]>`
+      select id, slug, name, online_paused, to_char(online_paused_until, 'YYYY-MM-DD') as online_paused_until, address, phone, whatsapp, maps_url, (select count(*) = 1 from locations where active) as only
       from locations where active order by sort_order, created_at, id`,
     sql<{ service_id: string; location_id: string; price_paise: number }[]>`
       select service_id, location_id, price_paise from service_location_prices`,
-    sql<{ staff_id: string; location_id: string }[]>`select distinct staff_id, location_id from staff_shifts`,
+    sql<{ staff_id: string; location_id: string }[]>`
+      select staff_id, location_id from staff_shifts
+      union select staff_id, location_id from staff_day_shifts where date >= (now() at time zone 'Asia/Kolkata')::date`,
+    sql<{ staff_id: string; location_id: string }[]>`select staff_id, location_id from staff_online_off`,
   ]);
+
+  const at = (rows: { staff_id: string; location_id: string }[], staffId: string) => rows.filter((r) => r.staff_id === staffId).map((r) => r.location_id);
+  // Online somewhere: at an open studio they work at (or any, for someone without hours yet).
+  const onlineSomewhere = (staffId: string) => {
+    const studios = at(works, staffId);
+    const off = at(onlineOff, staffId);
+    return locations.some((l) => (studios.length === 0 || studios.includes(l.id)) && !off.includes(l.id));
+  };
 
   return {
     categories,
@@ -132,9 +148,10 @@ export async function getCatalog(): Promise<Catalog> {
       specialties: s.specialties,
       photoPath: s.photo_path,
       serviceIds: skills.filter((k) => k.staff_id === s.id).map((k) => k.service_id),
-      locationIds: works.filter((w) => w.staff_id === s.id).map((w) => w.location_id),
+      locationIds: at(works, s.id),
+      onlineOffAt: at(onlineOff, s.id),
     })),
-    team: team.map((s) => ({ id: s.id, slug: s.slug, name: s.name, specialties: s.specialties, photoPath: s.photo_path, bookable: s.active })),
+    team: team.map((s) => ({ id: s.id, slug: s.slug, name: s.name, specialties: s.specialties, photoPath: s.photo_path, bookable: s.active && onlineSomewhere(s.id) })),
     locations: locations.map((l) => ({
       id: l.id,
       slug: l.slug,
@@ -145,6 +162,7 @@ export async function getCatalog(): Promise<Catalog> {
           .filter((h) => h.location_id === l.id)
           .map((h) => [h.weekday, { opens: timeToMinutes(h.opens_at), closes: timeToMinutes(h.closes_at) }]),
       ),
+      pause: toPause(l.online_paused, l.online_paused_until),
       closures: [...new Set(closures.filter((c) => c.location_id === null || c.location_id === l.id).map((c) => c.date))],
     })),
     bookingWindowDays: settings.booking_window_days,

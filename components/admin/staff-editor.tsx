@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, CalendarOff, ChevronLeft, ChevronRight, Copy, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { CalendarClock, CalendarDays, CalendarOff, ChevronLeft, ChevronRight, Copy, Pencil, Plus, Search, Trash2, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
@@ -19,6 +19,7 @@ import {
   formatLeaveRange,
   formatTime,
   formatWeekdayShort,
+  istToday,
   istDayRange,
   timeToMinutes,
   weekdayOf,
@@ -29,7 +30,7 @@ import type { LocationOption } from "@/server/admin/locations";
 import type { AdminCategory, AdminService } from "@/server/admin/services-admin";
 import type { StaffDetail } from "@/server/admin/staff-admin";
 import { STATUS_LABEL } from "./booking-ui";
-import { adminFetch, ClashList, ImageUpload, useMutation, type Clash } from "./admin-kit";
+import { adminFetch, ClashDialog, ClashList, ImageUpload, useMutation, type Clash } from "./admin-kit";
 import { studioLabel } from "./location-switcher";
 import { TimeSelect } from "./time-select";
 
@@ -62,6 +63,9 @@ const firstName = (name: string) => name.split(" ")[0];
 function weekOf(staff: StaffDetail): Week {
   return Object.fromEntries(WEEK.map((d) => [d, staff.shifts.filter((s) => s.weekday === d).map(({ start, end, locationId }) => ({ start, end, locationId }))]));
 }
+
+/** A date's hours: its own if it has any set, else the usual week's. */
+const hoursOn = (staff: StaffDetail, week: Week, date: DateKey): Range[] => staff.dayHours.find((d) => d.date === date)?.shifts ?? week[weekdayOf(date)];
 
 const shiftMinutes = (ranges: Range[]) => ranges.reduce((t, r) => t + timeToMinutes(r.end) - timeToMinutes(r.start), 0);
 
@@ -96,7 +100,10 @@ export function StaffEditor({
   const skills = useDialog();
   const hours = useDialog();
   const leave = useDialog();
+  const day = useDialog();
   const week = useMemo(() => weekOf(staff), [staff]);
+  const todayHours = hoursOn(staff, week, staff.week[0].date);
+  const online = isOnline(staff, week);
   const workDays = WEEK.filter((d) => week[d].length > 0).length;
 
   return (
@@ -113,7 +120,7 @@ export function StaffEditor({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-xl font-semibold tracking-tight">{staff.name}</h2>
-                <StatusPill tone={staff.active ? "success" : "neutral"}>{staff.active ? "Bookable" : "Not bookable"}</StatusPill>
+                <StatusPill tone={staff.active && online ? "success" : "neutral"}>{!staff.active ? "Not bookable" : online ? "Bookable" : "Front desk only"}</StatusPill>
               </div>
               <p className="mt-0.5 truncate text-[13px] text-muted">{staff.specialties || "No specialties yet"}</p>
               <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
@@ -125,7 +132,7 @@ export function StaffEditor({
           </div>
           <div className="flex flex-wrap gap-2 md:justify-end">
             <Button asChild size="md">
-              <Link href={calendarHref(null, week[weekdayOf(staff.week[0].date)].length ? week[weekdayOf(staff.week[0].date)] : WEEK.flatMap((d) => week[d]))}>
+              <Link href={calendarHref(null, todayHours.length ? todayHours : WEEK.flatMap((d) => week[d]))}>
                 <CalendarDays /> Calendar
               </Link>
             </Button>
@@ -149,8 +156,9 @@ export function StaffEditor({
         <div className="min-w-0 space-y-4">
           <ServicesCard staff={staff} categories={categories} services={services} onEdit={canEdit ? skills.show : undefined} />
           <HoursCard week={week} studios={several ? studios : []} onEdit={canEdit ? hours.show : undefined} />
+          <DayHoursCard staff={staff} studios={several ? studios : []} onAdd={day.show} />
           <LeaveCard staff={staff} onAdd={leave.show} />
-          <VisibilityCard staff={staff} canEdit={canEdit} />
+          <VisibilityCard staff={staff} week={week} studios={studios} several={several} canEdit={canEdit} />
         </div>
       </div>
 
@@ -168,6 +176,7 @@ export function StaffEditor({
           <HoursDialog key={`h${hours.key}`} staff={staff} week={week} studios={studios} open={hours.open} onOpenChange={hours.setOpen} />
         </>
       )}
+      <DayHoursDialog key={`d${day.key}`} staff={staff} week={week} studios={studios} several={several} open={day.open} onOpenChange={day.setOpen} />
       <LeaveDialog key={`l${leave.key}`} staff={staff} open={leave.open} onOpenChange={leave.setOpen} />
     </div>
   );
@@ -210,7 +219,7 @@ function EditButton({ onClick, label = "Edit" }: { onClick: () => void; label?: 
 /** Today and the next six days: hours, leave and how full each day is. A day opens the calendar. */
 function WeekCard({ staff, week }: { staff: StaffDetail; week: Week }) {
   const days = staff.week.map((d) => {
-    const ranges = week[weekdayOf(d.date)];
+    const ranges = hoursOn(staff, week, d.date);
     const span = istDayRange(d.date);
     const away = staff.leave.find((l) => new Date(l.startsAt) < span.end && new Date(l.endsAt) > span.start);
     const wholeDay = away ? new Date(away.startsAt) <= span.start && new Date(away.endsAt) >= span.end : false;
@@ -370,6 +379,76 @@ function HoursCard({ week, studios, onEdit }: { week: Week; studios: LocationOpt
   );
 }
 
+/** Dates with their own hours. The undo button puts a date back to the usual week. */
+function DayHoursCard({ staff, studios, onAdd }: { staff: StaffDetail; studios: LocationOption[]; onAdd: () => void }) {
+  const { run, busy } = useMutation();
+  const [undoing, setUndoing] = useState<{ date: DateKey; clashes: Clash[] } | null>(null);
+  const place = (r: Range) => studios.find((l) => l.id === r.locationId)?.name ?? "another studio";
+
+  const undo = (date: DateKey, force: boolean) =>
+    run(
+      () => adminFetch<{ saved: boolean; clashes: Clash[] }>(`/api/admin/staff/${staff.id}/days`, { method: "PUT", body: { date, shifts: null, force } }),
+      (result) => {
+        setUndoing(result.saved ? null : { date, clashes: result.clashes });
+        return result.saved ? `Back to the usual hours on ${formatDate(date)}` : null;
+      },
+    );
+
+  return (
+    <Card
+      title="Changed days"
+      action={
+        <Button size="sm" variant="ghost" className="-mr-1.5" onClick={onAdd}>
+          <CalendarClock /> Change a day
+        </Button>
+      }
+    >
+      {staff.dayHours.length === 0 ? (
+        <p className="text-[13px] text-muted">
+          None. Use this for {studios.length > 1 ? "an extra day, different times, or filling in at another studio" : "an extra day or different times"}, without changing the usual week.
+        </p>
+      ) : (
+        <ul className="-mx-2">
+          {staff.dayHours.map((d) => (
+            <li key={d.date} className="group flex items-center gap-2 rounded-lg py-1.5 pr-1 pl-2 hover:bg-hover/60">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">{formatDate(d.date)}</span>
+                {d.shifts.length === 0 && <span className="block text-xs text-muted">Not working</span>}
+                {d.shifts.map((r) => (
+                  <span key={r.start} className="block text-xs text-muted tabular-nums">
+                    {rangeLabel(r)}
+                    {studios.length > 0 && ` · ${place(r)}`}
+                  </span>
+                ))}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={`Back to the usual hours on ${formatDate(d.date)}`}
+                title="Back to the usual hours"
+                className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => undo(d.date, false)}
+              >
+                <Undo2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ClashDialog
+        clashes={undoing?.clashes ?? null}
+        title="There are bookings in those hours"
+        description={`${firstName(staff.name)} doesn't usually work then. Go back to the usual hours anyway?`}
+        busy={busy}
+        onCancel={() => setUndoing(null)}
+        onConfirm={() => undoing && undo(undoing.date, true)}
+      />
+    </Card>
+  );
+}
+
 function LeaveCard({ staff, onAdd }: { staff: StaffDetail; onAdd: () => void }) {
   const { run } = useMutation();
   const [removing, setRemoving] = useState<StaffDetail["leave"][number] | null>(null);
@@ -425,22 +504,50 @@ function LeaveCard({ staff, onAdd }: { staff: StaffDetail; onAdd: () => void }) 
   );
 }
 
-/** The two switches save straight away; turning off bookings asks first if some are still to come. */
-function VisibilityCard({ staff, canEdit }: { staff: StaffDetail; canEdit: boolean }) {
+/** Studios they work at, in the usual week or on a changed day. */
+const studiosOf = (staff: StaffDetail, week: Week) => new Set([...WEEK.flatMap((d) => week[d]), ...staff.dayHours.flatMap((d) => d.shifts)].map((r) => r.locationId));
+
+/** Customers can pick them online somewhere. */
+function isOnline(staff: StaffDetail, week: Week) {
+  const studios = [...studiosOf(staff, week)];
+  return studios.length === 0 ? staff.onlineOffAt.length === 0 : studios.some((id) => !staff.onlineOffAt.includes(id));
+}
+
+/** The switches save straight away; stopping every booking asks first if some are still to come. */
+function VisibilityCard({ staff, week, studios, several, canEdit }: { staff: StaffDetail; week: Week; studios: LocationOption[]; several: boolean; canEdit: boolean }) {
   const { run, busy } = useMutation();
   const [confirmOff, setConfirmOff] = useState(false);
   const save = (patch: { active?: boolean; showOnWebsite?: boolean }, message: string) =>
     run(() => adminFetch(`/api/admin/staff/${staff.id}`, { method: "PATCH", body: patch }), message);
+  const setOnline = (l: LocationOption, online: boolean) =>
+    run(
+      () => adminFetch(`/api/admin/staff/${staff.id}/online`, { method: "PUT", body: { locationId: l.id, online } }),
+      `${online ? "Bookable online" : "No longer bookable online"}${several ? ` at ${l.name}` : ""}`,
+    );
+  const worksAt = studiosOf(staff, week);
 
   return (
     <Card title="Visibility">
       <div className="divide-y divide-line">
+        {studios.map((l) => {
+          const noHours = several && !worksAt.has(l.id);
+          return (
+            <SwitchRow
+              key={l.id}
+              label={several ? `Bookable online at ${l.name}` : "Bookable online"}
+              hint={noHours ? "No hours there yet, so nobody can book them there." : "When off, only the front desk can book them."}
+              checked={staff.active && !noHours && !staff.onlineOffAt.includes(l.id)}
+              disabled={!canEdit || busy || !staff.active || noHours}
+              onChange={(on) => setOnline(l, on)}
+            />
+          );
+        })}
         <SwitchRow
-          label="Bookable online"
-          hint="Customers can pick them on the booking page."
+          label="Takes bookings"
+          hint="Turn off for someone who has left: nobody can book them."
           checked={staff.active}
           disabled={!canEdit || busy}
-          onChange={(on) => (on || staff.upcomingBookings === 0 ? save({ active: on }, on ? "Bookable online" : "No longer bookable online") : setConfirmOff(true))}
+          onChange={(on) => (on || staff.upcomingBookings === 0 ? save({ active: on }, on ? "Taking bookings" : "No longer takes bookings") : setConfirmOff(true))}
         />
         <SwitchRow
           label="On the website"
@@ -454,12 +561,12 @@ function VisibilityCard({ staff, canEdit }: { staff: StaffDetail; canEdit: boole
       <ConfirmDialog
         open={confirmOff}
         onOpenChange={setConfirmOff}
-        title={`Stop online bookings for ${firstName(staff.name)}?`}
+        title={`Stop all bookings for ${firstName(staff.name)}?`}
         description={`${plural(staff.upcomingBookings, "upcoming booking")} stay on the calendar; reassign them if ${firstName(staff.name)} is leaving.`}
         confirmLabel="Turn off"
         tone="danger"
         onConfirm={async () => {
-          await save({ active: false }, "No longer bookable online");
+          await save({ active: false }, "No longer takes bookings");
         }}
       />
     </Card>
@@ -647,6 +754,135 @@ function ServicesDialog({ staff, categories, services, open, onOpenChange }: Dia
   );
 }
 
+/** From, to, and the studio when there's a choice. */
+function RangeFields({ label, range, studios, onChange, onRemove }: { label: string; range: Range; studios: LocationOption[]; onChange: (range: Range) => void; onRemove?: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <TimeSelect value={range.start} onChange={(start) => onChange({ ...range, start })} aria-label={`${label} start`} className="w-28" />
+      <span className="text-muted">–</span>
+      <TimeSelect value={range.end} min={range.start} onChange={(end) => onChange({ ...range, end })} aria-label={`${label} end`} className="w-28" />
+      {studios.length > 1 && (
+        <Select
+          value={range.locationId}
+          onValueChange={(locationId) => onChange({ ...range, locationId })}
+          options={studios.map((l) => ({ value: l.id, label: studioLabel(l) }))}
+          aria-label={`${label} studio`}
+          className="w-36"
+        />
+      )}
+      {onRemove && (
+        <Button variant="ghost" size="icon" aria-label="Remove this range" onClick={onRemove}>
+          <X />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+const MAX_RANGES = 3;
+
+/**
+ * One date's own hours; the usual week stays as it is. Someone kept to one studio sees and changes
+ * only that studio's hours (the server leaves the others alone).
+ */
+function DayHoursDialog({ staff, week, studios, several, open, onOpenChange }: DialogProps & { week: Week; studios: LocationOption[]; several: boolean }) {
+  const { run, busy } = useMutation();
+  const formId = useId();
+  const [date, setDate] = useState<DateKey | "">("");
+  const [ranges, setRanges] = useState<Range[]>([]);
+  const [clashes, setClashes] = useState<Clash[] | null>(null);
+  const mine = (list: Range[]) => list.filter((r) => studios.some((l) => l.id === r.locationId));
+  const current = date ? hoursOn(staff, week, date) : [];
+  const elsewhere = current.filter((r) => !mine([r]).length);
+  const dirty = JSON.stringify(ranges) !== JSON.stringify(mine(current));
+  const home = WEEK.flatMap((d) => mine(week[d]))[0]?.locationId ?? studios[0]?.id ?? "";
+  const place = (r: Range) => (several ? ` · ${studios.find((l) => l.id === r.locationId)?.name ?? "another studio"}` : "");
+  const usual = date ? week[weekdayOf(date)] : [];
+
+  function pick(next: DateKey | "") {
+    setDate(next);
+    setRanges(next ? mine(hoursOn(staff, week, next)) : []);
+  }
+
+  async function save() {
+    const force = clashes !== null;
+    let saved = false;
+    await run(
+      () => adminFetch<{ saved: boolean; clashes: Clash[] }>(`/api/admin/staff/${staff.id}/days`, { method: "PUT", body: { date, shifts: ranges, force } }),
+      (result) => {
+        saved = result.saved;
+        setClashes(result.saved ? null : result.clashes);
+        return result.saved ? "Hours changed for that day" : null;
+      },
+    );
+    if (saved) onOpenChange(false);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent
+        title="Change a day"
+        description={`Hours for one date only. ${firstName(staff.name)}'s usual week stays the same.`}
+        footer={
+          clashes ? (
+            <Footer form={formId} onCancel={() => setClashes(null)} cancelLabel="Go back" busy={busy} label="Save anyway" tone="warning" />
+          ) : (
+            <Footer form={formId} onCancel={() => onOpenChange(false)} busy={busy} disabled={!date || !dirty} label="Save this day" />
+          )
+        }
+      >
+        <form
+          id={formId}
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          {clashes ? (
+            <ClashNotice clashes={clashes} what="outside these hours" />
+          ) : (
+            <>
+              <Field label="Date" hint={date ? `Usually ${usual.length ? usual.map((r) => `${rangeLabel(r)}${place(r)}`).join(", ") : "a day off"}` : undefined}>
+                <DateField value={date} minDate={open ? istToday() : undefined} onChange={pick} />
+              </Field>
+              {date && (
+                <div className="space-y-3 rounded-xl border border-line p-3">
+                  <label className="flex items-center justify-between gap-3 text-[13px] font-medium">
+                    Works this day
+                    <Switch checked={ranges.length > 0} onCheckedChange={(on) => setRanges(on ? [{ start: "11:00", end: "20:00", locationId: home }] : [])} />
+                  </label>
+                  {ranges.map((r, i) => (
+                    <RangeFields
+                      key={i}
+                      label={formatDate(date)}
+                      range={r}
+                      studios={studios}
+                      onChange={(next) => setRanges(ranges.map((x, j) => (j === i ? next : x)))}
+                      onRemove={ranges.length > 1 ? () => setRanges(ranges.filter((_, j) => j !== i)) : undefined}
+                    />
+                  ))}
+                  {ranges.length > 0 && ranges.length < MAX_RANGES && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-ml-1.5"
+                      onClick={() => setRanges([...ranges, { start: ranges.at(-1)?.end ?? "16:00", end: "20:00", locationId: ranges.at(-1)?.locationId ?? home }])}
+                    >
+                      <Plus /> Add a range
+                    </Button>
+                  )}
+                  {elsewhere.length > 0 && <p className="text-xs text-muted">Also at another studio {elsewhere.map(rangeLabel).join(", ")}. That stays the same.</p>}
+                </div>
+              )}
+            </>
+          )}
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function HoursDialog({ staff, week: saved, studios, open, onOpenChange }: DialogProps & { week: Week; studios: LocationOption[] }) {
   const { run, busy } = useMutation();
   const formId = useId();
@@ -719,25 +955,14 @@ function HoursDialog({ staff, week: saved, studios, open, onOpenChange }: Dialog
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
                       {!works && <span className="text-[13px] text-muted">Day off</span>}
                       {ranges.map((r, i) => (
-                        <div key={i} className="flex flex-wrap items-center gap-1.5">
-                          <TimeSelect value={r.start} onChange={(v) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, start: v } : x)))} aria-label={`${DAY[day]} start`} className="w-28" />
-                          <span className="text-muted">–</span>
-                          <TimeSelect value={r.end} min={r.start} onChange={(v) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, end: v } : x)))} aria-label={`${DAY[day]} end`} className="w-28" />
-                          {studios.length > 1 && (
-                            <Select
-                              value={r.locationId}
-                              onValueChange={(locationId) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, locationId } : x)))}
-                              options={studios.map((l) => ({ value: l.id, label: studioLabel(l) }))}
-                              aria-label={`${DAY[day]} studio`}
-                              className="w-36"
-                            />
-                          )}
-                          {ranges.length > 1 && (
-                            <Button variant="ghost" size="icon" aria-label="Remove this range" onClick={() => setDay(day, ranges.filter((_, j) => j !== i))}>
-                              <X />
-                            </Button>
-                          )}
-                        </div>
+                        <RangeFields
+                          key={i}
+                          label={DAY[day]}
+                          range={r}
+                          studios={studios}
+                          onChange={(next) => setDay(day, ranges.map((x, j) => (j === i ? next : x)))}
+                          onRemove={ranges.length > 1 ? () => setDay(day, ranges.filter((_, j) => j !== i)) : undefined}
+                        />
                       ))}
                     </div>
                     {works && (

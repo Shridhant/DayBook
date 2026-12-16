@@ -42,6 +42,13 @@ export const shiftsSchema = z.object({
   shifts: z.array(z.object({ weekday: z.number().int().min(0).max(6), start: time, end: time, locationId: z.uuid("Choose a studio") })).max(21),
   force: z.boolean().default(false),
 });
+/** One date's own hours; `shifts` null = back to the usual week. */
+export const dayHoursSchema = z.object({
+  date: dateKey,
+  shifts: z.array(z.object({ start: time, end: time, locationId: z.uuid("Choose a studio") })).max(6).nullable(),
+  force: z.boolean().default(false),
+});
+export const staffOnlineSchema = z.object({ locationId: z.uuid("Choose a studio"), online: z.boolean() });
 export const leaveSchema = z.object({
   startDate: dateKey,
   endDate: dateKey,
@@ -217,6 +224,15 @@ export const locationSchema = z.object({
   cashFloat: z.union([z.literal(""), z.null(), rupeesSchema.refine((p) => p <= 10_000_000, "That's more than ₹1,00,000")]).transform((v) => (v === "" ? null : v)),
 });
 export const locationActiveSchema = z.object({ active: z.boolean() });
+/** `locationId` null = every studio. */
+export const pauseSchema = z.object({
+  locationId: z.uuid().nullable(),
+  pause: z.discriminatedUnion("mode", [
+    z.object({ mode: z.enum(["today", "open", "off"]) }),
+    z.object({ mode: z.literal("until"), date: dateKey }),
+  ]),
+});
+export const travelSchema = z.object({ minutes: z.number().int().min(0).max(180).multipleOf(5, "Use 5-minute steps") });
 
 export const billingSettingsSchema = z.object({
   gstMode: z.enum(GST_MODES),

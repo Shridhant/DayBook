@@ -16,8 +16,8 @@ export type AdminNotification = {
 /** Kept to one studio: that studio's bookings, and leave for artists who work there. */
 const atStudio = (locationId: string) => sql`
   and (exists (select 1 from bookings sb where sb.id = n.booking_id and sb.location_id = ${locationId})
-       or exists (select 1 from staff_leave l join staff_shifts sh on sh.staff_id = l.staff_id
-                  where l.id = n.staff_leave_id and sh.location_id = ${locationId}))`;
+       or exists (select 1 from staff_leave l
+                  where l.id = n.staff_leave_id and staff_works_at(l.staff_id, ${locationId})))`;
 
 /** Recent notifications (30 days, and only since the person joined, so new staff don't get a backlog). */
 export async function listNotifications({ id: userId, locationId }: { id: string; locationId: string | null }, limit = 30): Promise<{ unread: number; items: AdminNotification[] }> {

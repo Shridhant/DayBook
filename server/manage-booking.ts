@@ -10,6 +10,7 @@ import { getBookingPlace, type BookingPlace } from "./locations";
 import { isValidManageKey } from "./manage-link";
 import { onBookingCancelled, onBookingRescheduled } from "./notifications";
 import { refundBooking, RefundError } from "./refunds";
+import { lacksTravelTime } from "./travel";
 
 /**
  * The customer's own "manage my booking" page (phase 2): see the booking, cancel it, or move it.
@@ -202,6 +203,9 @@ export async function rescheduleByCustomer(
 
   try {
     await sql.begin(async (tx) => {
+      if (await lacksTravelTime(tx, { staffId, locationId: booking.place.id, startsAt: slot.startsAt, endsAt, bookingId: booking.id })) {
+        throw new ManageError("slot_taken", "Someone just booked that time. Please pick another.");
+      }
       const [updated] = await tx<{ calendar_sequence: number }[]>`
         update bookings set starts_at = ${slot.startsAt}, ends_at = ${endsAt}, staff_id = ${staffId},
                             reschedule_count = reschedule_count + 1, calendar_sequence = calendar_sequence + 1

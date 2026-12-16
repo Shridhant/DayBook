@@ -4,6 +4,7 @@ import postgres, { type TransactionSql } from "postgres";
 import { sql } from "@/lib/db";
 import type { Paise } from "@/lib/money";
 import { AvailabilityError } from "./availability-query";
+import { lacksTravelTime } from "./travel";
 
 /**
  * Shared insert for online holds and admin bookings: the booking row plus snapshotted items,
@@ -50,6 +51,9 @@ export type InsertBookingParams = {
   items: BookingItemInput[];
 };
 
+/** Rolls back to the savepoint, which also releases the artist for other bookings. */
+class NoTravelTime extends Error {}
+
 export type InsertedBooking = { id: string; code: string; staffId: string; holdExpiresAt: Date | null };
 
 /**
@@ -62,6 +66,7 @@ export async function insertBooking(tx: TransactionSql, p: InsertBookingParams):
       const code = generateBookingCode();
       try {
         return await tx.savepoint(async (sp) => {
+          if (await lacksTravelTime(sp, { staffId, locationId: p.locationId, startsAt: p.startsAt, endsAt: p.endsAt })) throw new NoTravelTime();
           const [row] = await sp<{ id: string; hold_expires_at: Date | null }[]>`
             insert into bookings (location_id, code, customer_id, customer_email, staff_id, starts_at, ends_at, status, source,
                                   total_paise, amount_due_now_paise, hold_expires_at, notes, created_by_user_id)
@@ -86,6 +91,7 @@ export async function insertBooking(tx: TransactionSql, p: InsertBookingParams):
       } catch (error) {
         if (isPgError(error, "23505", "bookings_code_key")) continue; // code collision: new code
         if (isPgError(error, "23P01", "bookings_no_overlap")) break; // taken: next technician
+        if (error instanceof NoTravelTime) break; // just booked at another studio: next technician
         throw error;
       }
     }

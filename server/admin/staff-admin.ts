@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "@/lib/db";
 import type { BookingStatus } from "@/lib/booking-status";
-import { addDays, istDayRange, istToday, minutesToTime, timeToMinutes, toIst, type DateKey } from "@/lib/time";
+import { addDays, daysBetween, istDayRange, istToday, minutesToTime, timeToMinutes, toIst, weekdayOf, type DateKey } from "@/lib/time";
 import { deleteUpload } from "../uploads";
 import { AdminError, notFound, refreshPublic, slugify } from "./http";
 import { leaveRange, outsideShifts, validateShifts, type LeaveInput, type ShiftInput } from "./rules";
@@ -13,8 +13,10 @@ export type StaffListItem = {
   name: string;
   specialties: string | null;
   photoPath: string | null;
-  /** Bookable online. */
+  /** Takes bookings at all; off for someone who has left. */
   active: boolean;
+  /** Studios where customers can't pick them online (the front desk still can). */
+  onlineOffAt: string[];
   /** Shown in the website's team section. */
   showOnWebsite: boolean;
   skillCount: number;
@@ -34,9 +36,12 @@ export type StaffDetail = {
   specialties: string | null;
   photoPath: string | null;
   active: boolean;
+  onlineOffAt: string[];
   showOnWebsite: boolean;
   sortOrder: number;
   serviceIds: string[];
+  /** Dates from today on that differ from the usual week; no shifts = not working that day. */
+  dayHours: { date: DateKey; shifts: { start: string; end: string; locationId: string }[] }[];
   shifts: { weekday: number; start: string; end: string; locationId: string }[];
   leave: { id: string; startsAt: string; endsAt: string; reason: string | null }[];
   upcomingBookings: number;
@@ -52,15 +57,16 @@ const NEXT_BOOKINGS = 5;
 /** `locationId`: only artists with shifts at that studio (a front desk login kept to one). */
 export async function listStaffAdmin(locationId: string | null = null): Promise<StaffListItem[]> {
   const rows = await sql<
-    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number; skill_count: number; shifts: StaffDetail["shifts"] | null }[]
+    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number; skill_count: number; online_off: string[]; shifts: StaffDetail["shifts"] | null }[]
   >`
     select st.id, st.name, st.specialties, st.photo_path, st.active, st.show_on_website, st.sort_order,
            (select count(*)::int from staff_services ss where ss.staff_id = st.id) as skill_count,
+           array(select o.location_id from staff_online_off o where o.staff_id = st.id) as online_off,
            (select json_agg(json_build_object('weekday', sh.weekday, 'start', to_char(sh.starts_at, 'HH24:MI'), 'end', to_char(sh.ends_at, 'HH24:MI'), 'locationId', sh.location_id)
                             order by sh.weekday, sh.starts_at)
             from staff_shifts sh where sh.staff_id = st.id) as shifts
     from staff st
-    ${locationId ? sql`where exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})` : sql``}
+    ${locationId ? sql`where staff_works_at(st.id, ${locationId})` : sql``}
     order by st.active desc, st.sort_order, st.name`;
   return rows.map((r) => ({
     id: r.id,
@@ -68,6 +74,7 @@ export async function listStaffAdmin(locationId: string | null = null): Promise<
     specialties: r.specialties,
     photoPath: r.photo_path,
     active: r.active,
+    onlineOffAt: r.online_off,
     showOnWebsite: r.show_on_website,
     skillCount: r.skill_count,
     workDays: [...new Set((r.shifts ?? []).map((s) => s.weekday))],
@@ -85,7 +92,7 @@ export async function getStaffDetail(id: string, now = new Date()): Promise<Staf
   const days = Array.from({ length: WEEK_DAYS }, (_, i) => addDays(today, i));
   const from = istDayRange(today).start;
   const to = istDayRange(days[WEEK_DAYS - 1]).end;
-  const [skills, shifts, leave, [{ upcoming }], weekRows, next] = await Promise.all([
+  const [skills, shifts, leave, [{ upcoming }], weekRows, next, dayHours, onlineOff] = await Promise.all([
     sql<{ service_id: string }[]>`select service_id from staff_services where staff_id = ${id}`,
     sql<{ weekday: number; starts_at: string; ends_at: string; location_id: string }[]>`
       select weekday, starts_at, ends_at, location_id from staff_shifts where staff_id = ${id} order by weekday, starts_at`,
@@ -107,6 +114,13 @@ export async function getStaffDetail(id: string, now = new Date()): Promise<Staf
       where b.staff_id = ${id} and b.ends_at > ${now}
         and (b.status = 'confirmed' or (b.status = 'pending' and b.hold_expires_at > now()))
       order by b.starts_at limit ${NEXT_BOOKINGS}`,
+    sql<StaffDetail["dayHours"]>`
+      select to_char(h.date, 'YYYY-MM-DD') as date,
+             coalesce((select json_agg(json_build_object('start', to_char(d.starts_at, 'HH24:MI'), 'end', to_char(d.ends_at, 'HH24:MI'), 'locationId', d.location_id)
+                                       order by d.starts_at)
+                       from staff_day_shifts d where d.staff_id = h.staff_id and d.date = h.date), '[]') as shifts
+      from staff_day_hours h where h.staff_id = ${id} and h.date >= ${today} order by h.date`,
+    sql<{ location_id: string }[]>`select location_id from staff_online_off where staff_id = ${id}`,
   ]);
   const byDay = new Map<DateKey, { bookings: number; bookedMinutes: number }>();
   for (const r of weekRows) {
@@ -121,6 +135,7 @@ export async function getStaffDetail(id: string, now = new Date()): Promise<Staf
     specialties: staff.specialties,
     photoPath: staff.photo_path,
     active: staff.active,
+    onlineOffAt: onlineOff.map((o) => o.location_id),
     showOnWebsite: staff.show_on_website,
     sortOrder: staff.sort_order,
     serviceIds: skills.map((s) => s.service_id),
@@ -130,6 +145,7 @@ export async function getStaffDetail(id: string, now = new Date()): Promise<Staf
       end: minutesToTime(timeToMinutes(s.ends_at)),
       locationId: s.location_id,
     })),
+    dayHours: dayHours.map(({ date, shifts: own }) => ({ date, shifts: own })),
     leave: leave.map((l) => ({ id: l.id, startsAt: l.starts_at.toISOString(), endsAt: l.ends_at.toISOString(), reason: l.reason })),
     upcomingBookings: upcoming,
     week: days.map((date) => ({ date, ...(byDay.get(date) ?? { bookings: 0, bookedMinutes: 0 }) })),
@@ -195,6 +211,15 @@ export async function updateStaffProfile(
   refreshPublic("catalog");
 }
 
+/** Whether customers can pick them online at a studio. The front desk can book them either way. */
+export async function setStaffOnline(id: string, locationId: string, online: boolean) {
+  const [known] = await sql`select 1 from staff, locations l where staff.id = ${id} and l.id = ${locationId}`;
+  if (!known) throw notFound("Artist");
+  if (online) await sql`delete from staff_online_off where staff_id = ${id} and location_id = ${locationId}`;
+  else await sql`insert into staff_online_off (staff_id, location_id) values (${id}, ${locationId}) on conflict do nothing`;
+  refreshPublic("catalog");
+}
+
 export async function setStaffSkills(id: string, serviceIds: string[]) {
   await sql.begin(async (tx) => {
     const [exists] = await tx`select 1 from staff where id = ${id}`;
@@ -224,6 +249,7 @@ async function upcomingBookings(staffId: string) {
       locationId: r.location_id,
       startsAt: r.starts_at.toISOString(),
       endsAt: r.ends_at.toISOString(),
+      date: start.date,
       weekday: start.weekday,
       startMin: start.minutes,
       endMin: end.date === start.date ? end.minutes : 1440,
@@ -239,27 +265,97 @@ const toClash = (b: { id: string; code: string; customer: string; startsAt: stri
   endsAt: b.endsAt,
 });
 
-/**
- * Replaces the weekly schedule (each shift is at one studio). If upcoming bookings would fall outside the new hours, nothing is
- * saved unless `force` is set: the caller shows the clashes first.
- */
-export async function setStaffShifts(id: string, input: ShiftInput[], force: boolean): Promise<{ clashes: Clash[]; saved: boolean }> {
+/** Valid, sorted shifts at studios that exist. */
+async function checkedShifts(input: ShiftInput[]) {
   const result = validateShifts(input);
   if ("error" in result) throw new AdminError(400, "invalid_shifts", result.error);
   const studios = [...new Set(result.shifts.map((s) => s.locationId))];
   const known = studios.length ? await sql`select id from locations where id in ${sql(studios)}` : [];
   if (known.length !== studios.length) throw new AdminError(400, "invalid_shifts", "Choose a studio for each shift.");
+  return result.shifts;
+}
 
-  const clashes = outsideShifts(await upcomingBookings(id), result.shifts).map(toClash);
+/**
+ * Replaces the weekly schedule (each shift is at one studio). If upcoming bookings would fall outside the new hours, nothing is
+ * saved unless `force` is set: the caller shows the clashes first.
+ */
+export async function setStaffShifts(id: string, input: ShiftInput[], force: boolean): Promise<{ clashes: Clash[]; saved: boolean }> {
+  const shifts = await checkedShifts(input);
+  // Dates with their own hours don't follow the usual week, so changing it doesn't touch them.
+  const own = await sql<{ date: DateKey }[]>`select to_char(date, 'YYYY-MM-DD') as date from staff_day_hours where staff_id = ${id}`;
+  const weekly = (await upcomingBookings(id)).filter((b) => !own.some((d) => d.date === b.date));
+  const clashes = outsideShifts(weekly, shifts).map(toClash);
   if (clashes.length && !force) return { clashes, saved: false };
 
   await sql.begin(async (tx) => {
     const [exists] = await tx`select 1 from staff where id = ${id}`;
     if (!exists) throw notFound("Artist");
     await tx`delete from staff_shifts where staff_id = ${id}`;
-    if (result.shifts.length) {
+    if (shifts.length) {
       await tx`insert into staff_shifts ${tx(
-        result.shifts.map((s) => ({ staff_id: id, location_id: s.locationId, weekday: s.weekday, starts_at: minutesToTime(s.start), ends_at: minutesToTime(s.end) })),
+        shifts.map((s) => ({ staff_id: id, location_id: s.locationId, weekday: s.weekday, starts_at: minutesToTime(s.start), ends_at: minutesToTime(s.end) })),
+      )}`;
+    }
+  });
+  refreshPublic("catalog");
+  return { clashes, saved: true };
+}
+
+/** How far ahead one date's hours can be set, as far as the front desk can book. */
+const MAX_DAYS_AHEAD = 365;
+
+/**
+ * Gives an artist their own hours for one date (an extra day, different times, or filling in at
+ * another studio), or with `shifts` null puts that date back to the usual week. Bookings that
+ * would fall outside are returned for confirmation unless `force`.
+ *
+ * `onlyLocationId`: a front desk login kept to one studio changes that studio's hours; the artist's
+ * hours anywhere else that day stay as they are.
+ */
+export async function setStaffDayHours(
+  id: string,
+  { date, shifts: input }: { date: DateKey; shifts: Omit<ShiftInput, "weekday">[] | null },
+  force: boolean,
+  onlyLocationId: string | null = null,
+  now = new Date(),
+): Promise<{ clashes: Clash[]; saved: boolean }> {
+  const ahead = daysBetween(istToday(now), date);
+  if (ahead < 0) throw new AdminError(400, "invalid_date", "That date has passed.", "date");
+  if (ahead >= MAX_DAYS_AHEAD) throw new AdminError(400, "invalid_date", "Pick a date within a year.", "date");
+  const weekday = weekdayOf(date);
+
+  const read = (rows: { location_id: string; starts_at: string; ends_at: string }[]): ShiftInput[] =>
+    rows.map((s) => ({ weekday, start: minutesToTime(timeToMinutes(s.starts_at)), end: minutesToTime(timeToMinutes(s.ends_at)), locationId: s.location_id }));
+  const [[exists], usual, current] = await Promise.all([
+    sql`select 1 from staff where id = ${id}`,
+    sql<{ location_id: string; starts_at: string; ends_at: string }[]>`
+      select location_id, starts_at, ends_at from staff_shifts where staff_id = ${id} and weekday = ${weekday} order by starts_at`,
+    sql<{ location_id: string; starts_at: string; ends_at: string }[]>`
+      select location_id, starts_at, ends_at from staff_shifts_on(${date}) where staff_id = ${id} order by starts_at`,
+  ]);
+  if (!exists) throw notFound("Artist");
+
+  let wanted = input === null ? read(usual) : input.map((s) => ({ ...s, weekday }));
+  if (onlyLocationId) {
+    const elsewhere = (list: ShiftInput[]) => list.filter((s) => s.locationId !== onlyLocationId);
+    if (input === null && JSON.stringify(elsewhere(read(usual))) !== JSON.stringify(elsewhere(read(current)))) {
+      throw new AdminError(403, "forbidden", "Their hours at another studio were changed that day too, so ask the owner to undo it.");
+    }
+    if (input?.some((s) => s.locationId !== onlyLocationId)) throw new AdminError(403, "forbidden", "You can only set hours at your own studio.");
+    if (input !== null) wanted = [...wanted, ...elsewhere(read(current))];
+  }
+  const shifts = await checkedShifts(wanted);
+
+  const clashes = outsideShifts((await upcomingBookings(id)).filter((b) => b.date === date), shifts).map(toClash);
+  if (clashes.length && !force) return { clashes, saved: false };
+
+  await sql.begin(async (tx) => {
+    await tx`delete from staff_day_hours where staff_id = ${id} and date = ${date}`;
+    if (input === null) return;
+    await tx`insert into staff_day_hours (staff_id, date) values (${id}, ${date}) on conflict (staff_id, date) do update set updated_at = now()`;
+    if (shifts.length) {
+      await tx`insert into staff_day_shifts ${tx(
+        shifts.map((s) => ({ staff_id: id, date, location_id: s.locationId, starts_at: minutesToTime(s.start), ends_at: minutesToTime(s.end) })),
       )}`;
     }
   });
@@ -318,7 +414,7 @@ export async function listLeaveRequests(locationId: string | null = null): Promi
               and b.starts_at < l.ends_at and b.ends_at > l.starts_at) as "clashCount"
     from staff_leave l join staff st on st.id = l.staff_id
     where l.status = 'requested' and l.ends_at > now()
-      ${locationId ? sql`and exists (select 1 from staff_shifts sh where sh.staff_id = l.staff_id and sh.location_id = ${locationId})` : sql``}
+      ${locationId ? sql`and staff_works_at(l.staff_id, ${locationId})` : sql``}
     order by l.created_at`;
 }
 

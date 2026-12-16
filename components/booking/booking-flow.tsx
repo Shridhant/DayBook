@@ -6,12 +6,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { Alert } from "@/components/ui/alert";
 import { indianMobileSchema } from "@/lib/phone";
+import { isFullyPaused } from "@/lib/pause";
 import { openCheckout } from "@/lib/razorpay-checkout";
 import { site } from "@/lib/site";
 import { menuAt } from "@/lib/studio-menu";
+import { istToday } from "@/lib/time";
+import { useIsClient } from "@/lib/use-is-client";
 import type { Catalog } from "@/server/catalog";
 import { ApiError, createHold, fetchAvailability, startPayment, verifyPayment, type HoldDto, type SlotDto } from "./api";
 import { Confirmation, type Outcome } from "./confirmation";
+import { PausedNotice } from "./paused-notice";
 import { BookingProgress } from "./progress";
 import { ArtistStep } from "./step-artist";
 import { DetailsStep, type DetailErrors, type Details } from "./step-details";
@@ -59,11 +63,11 @@ function validateDetails(details: Details): DetailErrors {
 function initialSelection(params: URLSearchParams, catalog: Catalog) {
   const { locations } = catalog;
   const staff = catalog.staff.find((s) => s.slug === params.get("staff"));
-  const places = locations.filter((l) => staff?.locationIds.includes(l.id));
+  const places = locations.filter((l) => staff?.locationIds.includes(l.id) && !staff.onlineOffAt.includes(l.id));
   const location =
     locations.length === 1 ? locations[0] : (locations.find((l) => l.slug === params.get("studio")) ?? (places.length === 1 ? places[0] : null));
   const slugs = (params.get("service") ?? "").split(",").filter(Boolean);
-  const services = location ? menuAt(catalog, location.id).services : catalog.services;
+  const services = location ? menuAt(catalog, location.id, { online: true }).services : catalog.services;
   const serviceIds = slugs.flatMap((slug) => services.find((s) => s.slug === slug)?.id ?? []);
   const step: StepKey = !location ? "studio" : serviceIds.length > 0 ? "artist" : "services";
   return { locationId: location?.id ?? null, serviceIds, staffId: staff?.id ?? null, step };
@@ -77,7 +81,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   const several = catalog.locations.length > 1;
   const steps = useMemo(() => (several ? ALL_STEPS : ALL_STEPS.filter((s) => s.key !== "studio")), [several]);
 
-  const [step, setStep] = useState<StepKey>(initial.step);
+  const [chosenStep, setStep] = useState<StepKey>(initial.step);
   const [direction, setDirection] = useState(1);
   const [locationId, setLocationId] = useState<string | null>(initial.locationId);
   const [servicesNotice, setServicesNotice] = useState<string | null>(null);
@@ -96,8 +100,13 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const location = catalog.locations.find((l) => l.id === locationId) ?? null;
+  // Online booking is paused there for every day on offer ("today" is only known in the browser).
+  // Someone already holding a slot can still pay for it.
+  const today = useIsClient() ? istToday() : null;
+  const paused = location?.pause && today && !hold && isFullyPaused(location.pause, today, catalog.bookingWindowDays) ? location.pause : null;
+  const step = paused && several ? "studio" : chosenStep;
   // What this studio offers, at its prices. Nothing until one is picked.
-  const menu = useMemo(() => (locationId ? menuAt(catalog, locationId) : { categories: [], services: [], staff: [] }), [catalog, locationId]);
+  const menu = useMemo(() => (locationId ? menuAt(catalog, locationId, { online: true }) : { categories: [], services: [], staff: [] }), [catalog, locationId]);
   const chosen = useMemo(
     () => selected.flatMap((id) => menu.services.find((s) => s.id === id) ?? []),
     [selected, menu.services],
@@ -140,7 +149,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   /** Keeps the services the new studio also offers, and says which ones it doesn't. */
   function chooseStudio(id: string) {
     if (id === locationId) return;
-    const offered = new Set(menuAt(catalog, id).services.map((s) => s.id));
+    const offered = new Set(menuAt(catalog, id, { online: true }).services.map((s) => s.id));
     const dropped = catalog.services.filter((s) => selected.includes(s.id) && !offered.has(s.id)).map((s) => s.name);
     const name = catalog.locations.find((l) => l.id === id)?.name;
     setServicesNotice(dropped.length > 0 ? `${name} doesn't offer ${dropped.join(", ")}, so we took ${dropped.length > 1 ? "them" : "it"} off your booking.` : null);
@@ -267,7 +276,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   }
 
   const ready: Record<StepKey, boolean> = {
-    studio: location !== null,
+    studio: location !== null && !paused,
     services: chosen.length > 0,
     artist: qualified.length > 0,
     time: slot !== null,
@@ -303,6 +312,15 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     );
   }
 
+  if (paused && today && location && !several) {
+    return (
+      <div className="container-page max-w-2xl pt-8 pb-16">
+        <h1 className="sr-only">Book an appointment</h1>
+        <PausedNotice pause={paused} contact={location.contact} today={today} />
+      </div>
+    );
+  }
+
   return (
     <div className="container-page pt-6 pb-36 lg:pb-16">
       <BookingProgress labels={steps.map((s) => s.label)} step={stepIndex} onJump={(i) => go(steps[i].key)} />
@@ -311,7 +329,14 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
         <div className="min-w-0 lg:col-span-7">
           <AnimatePresence mode="wait" custom={direction} initial={false}>
             <motion.div key={step} custom={direction} variants={variants} initial="enter" animate="center" exit="exit">
-              {step === "studio" && <StudioStep locations={catalog.locations} locationId={locationId} onSelect={chooseStudio} />}
+              {step === "studio" && (
+                <>
+                  <StudioStep locations={catalog.locations} locationId={locationId} onSelect={chooseStudio} />
+                  {paused && today && location && (
+                    <PausedNotice pause={paused} contact={location.contact} studio={location.name} today={today} className="mt-4" />
+                  )}
+                </>
+              )}
               {step === "services" && <ServicesStep menu={menu} notice={servicesNotice} selected={selected} onToggle={toggleService} />}
               {step === "artist" && (
                 <ArtistStep
@@ -326,6 +351,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
               {step === "time" && location && (
                 <TimeStep
                   location={location}
+                  studio={several ? location.name : undefined}
                   bookingWindowDays={catalog.bookingWindowDays}
                   fetcher={(params, signal) => fetchAvailability({ ...params, locationId: location.id }, signal)}
                   serviceIds={selected}

@@ -8,6 +8,7 @@ import { canMove, nextStatus, tooEarly, type AdminAction } from "@/lib/booking-s
 import { totalPrice } from "@/lib/pricing";
 import { isBilled, receiptPath } from "../billing";
 import { onBookingCancelled, onBookingRescheduled } from "../notifications";
+import { lacksTravelTime } from "../travel";
 
 /**
  * Admin booking operations: day schedule, bookings list, status actions, walk-in/phone bookings.
@@ -189,8 +190,8 @@ export type DaySchedule = {
 
 /**
  * Changes whenever the day's calendar would: a booking added, moved, paid, marked or lapsed, a
- * payment or refund anywhere (the "collected today" figure), a bill closed or voided, or leave
- * approved or withdrawn.
+ * payment or refund anywhere (the "collected today" figure), a bill closed or voided, leave
+ * approved or withdrawn, an artist's hours changed for one date, or online booking paused.
  * Cheap enough to poll every few seconds from each open calendar.
  */
 export async function getScheduleVersion(date: DateKey, locationId: string): Promise<string> {
@@ -202,7 +203,9 @@ export async function getScheduleVersion(date: DateKey, locationId: string): Pro
       (select concat_ws(':', count(*), max(updated_at)) from payments),
       (select concat_ws(':', count(*), max(updated_at)) from refunds),
       (select concat_ws(':', count(*), max(updated_at)) from bills),
-      (select concat_ws(':', count(*), max(updated_at)) from staff_leave)
+      (select concat_ws(':', count(*), max(updated_at)) from staff_leave),
+      (select concat_ws(':', count(*), max(updated_at)) from staff_day_hours),
+      (select string_agg(concat_ws(':', id, online_paused, online_paused_until), ',' order by id) from locations)
     )) as version`;
   return version;
 }
@@ -216,19 +219,20 @@ export async function getDaySchedule(date: DateKey, locationId: string): Promise
       where location_id = ${locationId} and weekday = ${weekday}`,
     sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures
       where date = ${date} and (location_id is null or location_id = ${locationId}) order by location_id nulls first limit 1`,
-    // Active artists who work at this studio (or have no shifts anywhere yet), plus anyone who
-    // still has a booking here that day.
+    // Active artists who work at this studio usually or that day (or have no shifts anywhere yet),
+    // plus anyone who still has a booking here that day.
     sql<{ id: string; name: string; active: boolean }[]>`
       select id, name, active from staff st
       where (st.active and (exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})
+                            or exists (select 1 from staff_shifts_on(${date}) sh where sh.staff_id = st.id and sh.location_id = ${locationId})
                             or not exists (select 1 from staff_shifts sh where sh.staff_id = st.id)))
          or exists (select 1 from bookings b where b.staff_id = st.id and b.location_id = ${locationId}
                                  and b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired')
       order by sort_order, name`,
     sql<{ staff_id: string; location_id: string; location_name: string; starts_at: string; ends_at: string }[]>`
       select sh.staff_id, sh.location_id, lo.name as location_name, sh.starts_at, sh.ends_at
-      from staff_shifts sh join locations lo on lo.id = sh.location_id
-      where sh.weekday = ${weekday} order by sh.starts_at`,
+      from staff_shifts_on(${date}) sh join locations lo on lo.id = sh.location_id
+      order by sh.starts_at`,
     sql<{ staff_id: string; starts_at: Date; ends_at: Date }[]>`
       select staff_id, starts_at, ends_at from staff_leave
       where status = 'approved' and starts_at < ${day.end} and ends_at > ${day.start}`,
@@ -498,6 +502,9 @@ export async function moveBookingByAdmin(bookingId: string, target: MoveTarget, 
     await sql.begin(async (tx) => {
       // Lapsed holds still count for the no-overlap constraint until they're flipped.
       await tx`update bookings set status = 'expired' where status = 'pending' and hold_expires_at <= now()`;
+      if (await lacksTravelTime(tx, { staffId: target.staffId, locationId: current.location_id, startsAt: slot.startsAt, endsAt, bookingId })) {
+        throw new AdminBookingError("slot_taken", "This artist was just booked at another studio around then. Pick another time.");
+      }
       const [updated] = await tx<{ calendar_sequence: number }[]>`
         update bookings set starts_at = ${slot.startsAt}, ends_at = ${endsAt}, staff_id = ${target.staffId},
                             calendar_sequence = calendar_sequence + 1

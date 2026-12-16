@@ -7,9 +7,11 @@ import { Calendar } from "@/components/ui/calendar";
 import { SlotChip } from "@/components/ui/choice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { addDays, formatDate, istToday, weekdayOf } from "@/lib/time";
+import { isPausedOn } from "@/lib/pause";
 import { useIsClient } from "@/lib/use-is-client";
 import type { CatalogLocation } from "@/server/catalog";
 import { ApiError, type AvailabilityDto, type SlotDto } from "./api";
+import { PausedNotice } from "./paused-notice";
 import { StepHeading } from "./step-heading";
 
 const GROUPS = [
@@ -22,6 +24,7 @@ const closedMessages: Record<NonNullable<AvailabilityDto["closedReason"]>, strin
   past: "That day has passed. Pick another date.",
   outside_window: "We don't take bookings that far ahead yet.",
   closed: "The studio is closed that day.",
+  paused: "Online booking is paused that day. Pick another day, or call or WhatsApp us.",
   no_staff: "No artist can do this combination of services.",
 };
 
@@ -29,6 +32,7 @@ type Result = { key: string; data?: AvailabilityDto; error?: string };
 
 export function TimeStep({
   location,
+  studio,
   bookingWindowDays,
   serviceIds,
   staffId,
@@ -43,6 +47,8 @@ export function TimeStep({
 }: {
   /** The studio, for its closed days. Without one every day is offered and the server decides. */
   location: CatalogLocation | undefined;
+  /** Its name, when the salon has several. */
+  studio?: string;
   bookingWindowDays: number;
   serviceIds: string[];
   staffId: string | null;
@@ -66,7 +72,7 @@ export function TimeStep({
     const closures = new Set(location?.closures);
     return Array.from({ length: bookingWindowDays }, (_, i) => {
       const key = addDays(today, i);
-      return { key, closed: location !== undefined && (!location.openingHours[weekdayOf(key)] || closures.has(key)) };
+      return { key, closed: location !== undefined && (!location.openingHours[weekdayOf(key)] || closures.has(key) || isPausedOn(location.pause, key)) };
     });
   }, [isClient, location, bookingWindowDays]);
 
@@ -97,6 +103,10 @@ export function TimeStep({
     <section aria-labelledby="step-time">
       <StepHeading id="step-time" title={title} hint="Times are shown in India time (IST)." />
 
+      {location?.pause && days.length > 0 && isPausedOn(location.pause, days[0].key) && (
+        <PausedNotice pause={location.pause} contact={location.contact} studio={studio} today={days[0].key} className="mt-6" />
+      )}
+
       {notice && (
         <Alert tone="warning" className="mt-6">
           {notice}
@@ -122,8 +132,10 @@ export function TimeStep({
 
         <div className="min-w-0">
           {activeDate && <p className="mb-3 border-t border-line pt-5 text-[15px] font-medium">Times on {formatDate(activeDate)}</p>}
-          <div className="min-h-48" aria-live="polite" aria-busy={loading}>
-            {loading ? (
+          <div className="min-h-48" aria-live="polite" aria-busy={loading && activeDate !== null}>
+            {days.length > 0 && !activeDate ? (
+              <EmptyDay message="There are no days to book online right now. Please contact us instead." />
+            ) : loading ? (
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {Array.from({ length: 8 }, (_, i) => (
                   <Skeleton key={i} className="h-11 rounded-full" />

@@ -6,6 +6,7 @@ import { PageBody, PageHeader } from "@/components/admin/admin-shell";
 import { DayCalendar } from "@/components/admin/day-calendar";
 import { DayNav } from "@/components/admin/day-nav";
 import { FollowStudio } from "@/components/admin/location-switcher";
+import { PauseBanner, PauseButton } from "@/components/admin/pause-bookings";
 import { StudioSetupCard } from "@/components/admin/studio-setup";
 import { WeekStrip } from "@/components/admin/week-strip";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
   const linked = scope.options.length > 1 && z.uuid().safeParse(rawBooking).success ? await bookingLocation(String(rawBooking)) : null;
   const studio = scope.options.find((l) => l.id === (linked ?? rawStudio)) ?? scope.current;
   const [schedule, setup] = await Promise.all([getDaySchedule(date, studio.id), studio.active ? null : getStudioSetup(studio.id)]);
+  const openStudios = scope.options.filter((l) => l.active);
   const openId = typeof rawBooking === "string" && schedule.bookings.some((b) => b.id === rawBooking) ? rawBooking : null;
 
   const live = schedule.bookings.filter((b) => b.status !== "cancelled");
@@ -49,6 +51,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
         actions={
           <>
             <DayNav date={date} today={today} basePath="/admin/today" />
+            {studio.active && <PauseButton key={studio.id} studio={studio} studios={openStudios} today={today} />}
             <Button asChild variant="primary">
               <Link href={`/admin/bookings/new?date=${date}`}>New booking</Link>
             </Button>
@@ -57,6 +60,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
       />
       <PageBody>
         {studio.id !== scope.current.id && <FollowStudio locationId={studio.id} />}
+        <PauseBanner studios={openStudios} several={scope.several} today={today} />
         {setup && <StudioSetupCard studio={studio} setup={setup} canEdit={user.role === "owner"} />}
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat

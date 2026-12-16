@@ -151,15 +151,19 @@ Every file in `server/` and `lib/db.ts`, `lib/razorpay.ts`, `lib/auth.ts` must s
 
 ```
 settings          booking_amount_type (fixed|percent), booking_amount_value, cancel_window_hours,
-                  slot_interval_min, booking_window_days, lead_time_min, hold_minutes
+                  slot_interval_min, booking_window_days, lead_time_min, hold_minutes, studio_travel_min
 locations         id, name, slug, address?, phone?, whatsapp?, maps_url?, gstin?, billing_address?,
-                  invoice_prefix?, cash_float_paise?, active, sort_order  (blank = the salon's own)
+                  invoice_prefix?, cash_float_paise?, active, sort_order  (blank = the salon's own),
+                  online_paused, online_paused_until?
 service_location_prices  service_id, location_id, price_paise  (no row = the menu price)
 services          id, name, category, description, price_paise, duration_min,
                   booking_amount_override_paise?, active, sort_order
-staff             id, name, photo_path, bio, specialties, active (bookable), show_on_website, sort_order
+staff             id, name, photo_path, bio, specialties, active (takes bookings; off = has left), show_on_website, sort_order
+staff_online_off  staff_id, location_id  (row = customers can't pick them online at that studio)
 staff_services    staff_id, service_id, price_override_paise? (NULL in phase 1; for seniority pricing later)
 staff_shifts      staff_id, location_id, weekday (0=Sun), start_time, end_time
+staff_day_hours   staff_id, date  (that date ignores the weekly shifts and uses staff_day_shifts; none = not working)
+staff_day_shifts  staff_id, date, location_id, starts_at, ends_at
 staff_leave       staff_id, start_at, end_at, reason, status (requested|approved|rejected)
 salon_closures    date, location_id? (NULL = every studio), reason
 customers         id, name, phone (unique, normalised 10-digit Indian), email?
@@ -196,6 +200,7 @@ users / sessions  managed by Better Auth; app role on user: owner | receptionist
 - **A new studio starts closed** (`active = false`): its calendar page shows a checklist (`StudioSetupCard`: artists, hours, address, prices) with the button that opens it. `setLocationActive` refuses to open a studio where no bookable artist works (`no_artists`). Closing one hides it from customers and keeps its history.
 - **Prices:** `priceAt` / `lowestPrice` in `lib/prices.ts`. Before a studio is picked, show the lowest with "from"; the server prices every booking at its studio.
 - **Artists** work wherever their shifts say; one person can't be booked at two studios at once (the database constraint is per artist). Moving a booking keeps its studio. Leave and tips owed are per artist, across studios.
+- **Travel time** (`settings.studio_travel_min`, default 30, 0 = off; owner, Settings → Studios, only shown with several): that many minutes stay free between an artist's bookings at two different studios, for customers and the front desk. It applies only when there really is a booking at the other studio. Availability leaves the gap out (`gapMin`); `lacksTravelTime` (`server/travel.ts`) checks it again, with the artist's row locked, in every transaction that places, moves or late-confirms a booking, because the no-overlap constraint can't see it. *(Decided by the owner, 2026-12-16.)*
 - **Every write names its `locationId`.** `default_location_id()` is only for seed data and one-studio salons. Online, `resolveBookingLocation` refuses a missing studio once there are several, so a booking never lands at the wrong one.
 - **Admin:** `getAdminScope` gives the studio being viewed (cookie `daybook_studio`, picked in the sidebar) for the calendar, new bookings and the day's money. **Artists** and **Services & prices** follow it too, with an "All studios" view (`StudioView`, `?studio=all`): artists with shifts there ("Add from your team" puts an existing artist there on chosen days and times; `fitShifts` in `lib/shifts.ts` leaves the rest of a split day at their other studio), and that studio's prices and number of artists per service. Any link to the calendar for a given artist or day must carry `?studio=<id>` (a `?booking=` link finds its own studio), or it opens the wrong studio's empty day. Bookings, bills, GST and reports have their own `?studio=` filter (default: all). A front desk login may be kept to one studio (`users.location_id`): other studios' bookings answer 404, except that a customer's history shows them read-only.
 - **Links:** each studio's own booking link is `/book?studio=<slug>` (copy it in Settings → Studios).
@@ -211,10 +216,20 @@ users / sessions  managed by Better Auth; app role on user: owner | receptionist
   2. on shift for the whole interval `[start, start + total duration)`,
   3. not on approved leave, the salon is not closed that day,
   4. not overlapping any booking with status `confirmed`, or `pending` with `hold_expires_at > now()`.
+- **Shifts on a date come from `staff_shifts_on(date)`** (SQL function): that date's own hours if it has any, else the usual week. Never query `staff_shifts` by weekday for a real date. "Does this artist belong to this studio" is `staff_works_at(artist, studio)` (usual week, or a changed day still to come).
+- Customers (not `forAdmin`) also need: online booking not paused that day, and the artist bookable online at that studio (`staff_online_off`).
 - Respect `lead_time_min` (no slots starting too soon) and `booking_window_days`.
 - **One technician per booking** in phase 1 (multi-service = back-to-back with the same person).
 - "Any available" assignment: the qualified, free technician with the fewest booked minutes that day; tie-break by `sort_order`.
 - Availability logic lives in `server/availability.ts`, is a **pure function over loaded data** where possible, and **must have thorough Vitest coverage** (shift edges, closing time, leave, holds, today's lead time, IST midnight).
+
+### Pausing online bookings
+*(Decided by the owner, 2026-12-16.)* The owner or front desk pauses one studio or all from the calendar: today only, up to a date, or until turned back on (`locations.online_paused`, `online_paused_until` = last paused day; rules in `lib/pause.ts`). A dated pause ends by itself.
+- Only customers are stopped: no new online bookings and no online moves *into* paused days. The front desk books as usual, bookings stay, a customer already holding a slot can pay, and customers can still cancel.
+- Customers see why, until when, and how to call or WhatsApp (`PausedNotice`); the calendar shows a banner with "Turn back on".
+
+### One date's own hours
+*(Decided by the owner, 2026-12-16.)* Artist page → **Changed days** (owner and front desk; the usual week stays owner-only): an extra day, different times, or filling in at another studio, from today up to a year ahead. Undoing it puts the usual week back. Both show the bookings that would fall outside first. Changing the usual week never touches these dates. A front desk login kept to one studio changes only that studio's hours.
 
 ### Double-booking protection
 - Enforced by the **database**, not just the app: `btree_gist` + an `EXCLUDE USING gist (staff_id WITH =, tstzrange(start_at, end_at, '[)') WITH &&)` constraint on active bookings.
@@ -297,9 +312,9 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - **Every admin/staff route handler checks the session and role on the server.** `proxy.ts` (formerly middleware) is only a convenience redirect, not the security boundary.
 - Staff queries are always scoped `where staff_id = <session staff_id>`. Customer phone numbers are hidden from staff unless a setting allows it.
 - Only `owner` can refund, change prices, change booking-amount settings, manage users, or see **Reports**.
-- **Role split (decided by the owner, 2026-11-16):** `owner` = everything. `receptionist` (front desk) = bookings, walk-ins, artists' **leave**, **closures**, and website content (**portfolio, Instagram, reviews**); artist profiles/skills/shifts are read-only for them. Owner-only: services and prices, settings and opening hours, artist profiles/skills/shifts, team logins. Constants: `OWNER_ONLY` / `FRONT_DESK` in `server/admin/http.ts`.
+- **Role split (decided by the owner, 2026-11-16):** `owner` = everything. `receptionist` (front desk) = bookings, walk-ins, artists' **leave**, **closures**, and website content (**portfolio, Instagram, reviews**); artist profiles/skills/weekly shifts are read-only for them, but they may change one date's hours and pause online bookings. Owner-only: services and prices, settings and opening hours, artist profiles/skills/shifts, team logins. Constants: `OWNER_ONLY` / `FRONT_DESK` in `server/admin/http.ts`.
 - Every admin API route is wrapped in `adminRoute({ roles, body }, handler)` (`server/admin/http.ts`): it checks the role, zod-parses the body, validates `[id]`, and maps `AdminError` to a clean JSON error. Admin writes that affect the public site call `refreshPublic("catalog" | "content")`.
-- Changes that would strand existing bookings (shifts, leave, closures) return `{ saved: false, clashes }` first; the UI shows them and resends with `force: true`.
+- Changes that would strand existing bookings (shifts, one date's hours, leave, closures) return `{ saved: false, clashes }` first; the UI shows them and resends with `force: true`.
 - **Staff portal** (`/staff`): technicians sign in at `/admin/login` like everyone else and land on `/staff`; their login must be linked to an artist profile (`users.staff_id`). Pages use `requireStaffPageUser()`, API routes `staffRoute()` (`server/admin/http.ts`), and every query in `server/staff-portal.ts` is scoped to the session's `staffId`. Another artist's booking answers 404, never 403.
 - Technicians may mark their own bookings **done / no-show** (and undo) only once the appointment has started and for 7 days after (`staffActions` in `lib/booking-status.ts`). They never cancel: cancellations, refunds and customer contact stay with the front desk.
 - **Leave requests:** technicians request (`status = 'requested'`, at most 5 open), the front desk approves or declines with an optional note (`/admin/staff`, clash preview on approve). Only approved leave blocks availability. A request notifies the admin bell (`leave_requested`, in-app only); a technician can withdraw it until it's answered.

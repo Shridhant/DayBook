@@ -236,3 +236,23 @@ describe("input validation", () => {
     expect(() => computeSlots(input({ rules: { slotIntervalMin: 0, leadTimeMin: 0, bookingWindowDays: 30 } }))).toThrow(RangeError);
   });
 });
+
+describe("pauses and travel time", () => {
+  it("offers nothing on a paused day, and says so", () => {
+    expect(computeSlots(input({ paused: true }))).toEqual({ slots: [], closedReason: "paused" });
+    // A day that's closed anyway keeps its own reason.
+    expect(computeSlots(input({ paused: true, closed: true })).closedReason).toBe("closed");
+  });
+
+  it("keeps travel time free around a booking at another studio, on both sides", () => {
+    const away = { ...booking("14:00", "15:00"), gapMin: 30 };
+    const slots = times(input({ staff: [staff("a", { bookings: [away] })] }));
+    expect(slots.filter((s) => s > "12:15" && s < "15:45")).toEqual(["12:30", "15:30"]);
+    // The artist's own studio needs no gap.
+    expect(times(input({ staff: [staff("a", { bookings: [booking("14:00", "15:00")] })] }))).toEqual(expect.arrayContaining(["13:00", "15:00"]));
+  });
+
+  it("doesn't count travel as booked work when sharing out bookings", () => {
+    expect(bookedMinutes(staff("a", { bookings: [{ ...booking("14:00", "15:00"), gapMin: 30 }] }), NOW)).toBe(60);
+  });
+});

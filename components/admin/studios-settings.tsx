@@ -6,12 +6,14 @@ import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/card";
+import { SlotChip } from "@/components/ui/choice";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { Switch } from "@/components/ui/toggle";
 import type { GstMode } from "@/lib/billing";
 import { paiseToRupeesInput } from "@/lib/money";
+import { formatDuration, formatTime } from "@/lib/time";
 import type { AdminLocation } from "@/server/admin/locations";
 import { AdminFetchError, adminFetch, useMutation } from "./admin-kit";
 import { viewStudio } from "./location-switcher";
@@ -21,7 +23,8 @@ import { EditDialog, Row, Rows } from "./settings-form";
  * Owner only: the salon's studios (Settings → Studios). A one-studio salon has one row here; adding
  * a second is what turns on the studio choice everywhere else.
  */
-export function StudiosSection({ studios, gstMode }: { studios: AdminLocation[]; gstMode: GstMode }) {
+export function StudiosSection({ studios, gstMode, travelMin }: { studios: AdminLocation[]; gstMode: GstMode; travelMin: number }) {
+  const [travelOpen, setTravelOpen] = useState(false);
   const [editing, setEditing] = useState<AdminLocation | null>(null);
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState(0);
@@ -57,6 +60,17 @@ export function StudiosSection({ studios, gstMode }: { studios: AdminLocation[];
               onClick={() => show(s)}
             />
           ))}
+          {several && (
+            <Row
+              label="Travel time"
+              hint="For artists at two studios in one day"
+              value={travelMin ? `${formatDuration(travelMin)} kept free` : "None"}
+              onClick={() => {
+                setSession((s) => s + 1);
+                setTravelOpen(true);
+              }}
+            />
+          )}
         </Rows>
       </Section>
       {openOnes.length > 1 && (
@@ -78,10 +92,45 @@ export function StudiosSection({ studios, gstMode }: { studios: AdminLocation[];
           ))}
         </div>
       )}
+      <Dialog open={travelOpen} onOpenChange={setTravelOpen}>
+        <TravelDialog key={session} saved={travelMin} onDone={() => setTravelOpen(false)} />
+      </Dialog>
       <Dialog open={open} onOpenChange={setOpen}>
         <StudioDialog key={session} studio={editing} several={several} gstMode={gstMode} onDone={() => setOpen(false)} />
       </Dialog>
     </div>
+  );
+}
+
+const TRAVEL_PRESETS = [0, 15, 30, 45, 60, 75, 90, 120];
+
+function TravelDialog({ saved, onDone }: { saved: number; onDone: () => void }) {
+  const { run, busy } = useMutation();
+  const [minutes, setMinutes] = useState(saved);
+  const save = async () => {
+    if (await run(() => adminFetch("/api/admin/settings/travel", { method: "PUT", body: { minutes } }), "Travel time saved")) onDone();
+  };
+  return (
+    <EditDialog
+      title="Travel time between studios"
+      description="Kept free between an artist's bookings at two different studios."
+      busy={busy}
+      canSave={minutes !== saved}
+      onSave={save}
+      onDone={onDone}
+    >
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="group" aria-label="Travel time">
+        {TRAVEL_PRESETS.map((n) => (
+          <SlotChip key={n} selected={n === minutes} onClick={() => setMinutes(n)} className="h-10 text-[13px]">
+            {n === 0 ? "None" : formatDuration(n)}
+          </SlotChip>
+        ))}
+      </div>
+      <p className="rounded-xl bg-hover p-3 text-[13px]">
+        An artist whose booking at one studio ends at 3:00 pm can start at another from {formatTime(15 * 60 + minutes)}.
+      </p>
+      <p className="text-xs text-muted">Artists who stay at one studio that day aren&apos;t affected. It applies to the front desk&apos;s bookings too.</p>
+    </EditDialog>
   );
 }
 

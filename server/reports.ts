@@ -294,8 +294,8 @@ async function takingsFor(f: ReportFilters, range: DateRange): Promise<ReportTak
 }
 
 /**
- * Shift minutes each active artist was available in the range: their weekly shifts on every day,
- * minus their studio's closures and the part of each shift covered by approved leave.
+ * Shift minutes each active artist was available in the range: their shifts on each day (the usual
+ * week, or that date's own hours), minus their studio's closures and the part of each shift covered by approved leave.
  */
 async function capacityByArtist(f: ReportFilters, range: DateRange): Promise<Map<string, number>> {
   const rows = await sql<{ staff_id: string; minutes: number }[]>`
@@ -307,7 +307,7 @@ async function capacityByArtist(f: ReportFilters, range: DateRange): Promise<Map
         (days.day + sh.starts_at) at time zone 'Asia/Kolkata' as s_at,
         (days.day + sh.ends_at) at time zone 'Asia/Kolkata' as e_at
       from days
-      join staff_shifts sh on sh.weekday = extract(dow from days.day)
+      cross join lateral staff_shifts_on(days.day) sh
       join staff st on st.id = sh.staff_id and st.active
       where not exists (select 1 from salon_closures c
                         where c.date = days.day and (c.location_id is null or c.location_id = sh.location_id))

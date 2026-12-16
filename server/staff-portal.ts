@@ -1,7 +1,7 @@
 import "server-only";
 import { nextStatus, staffActions, type BookingStatus, type StaffAction } from "@/lib/booking-status";
 import { sql } from "@/lib/db";
-import { istDayRange, timeToMinutes, toIst, weekdayOf, type DateKey } from "@/lib/time";
+import { istDayRange, timeToMinutes, toIst, type DateKey } from "@/lib/time";
 import { AdminError, notFound } from "./admin/http";
 import { isBilled } from "./billing";
 import { leaveRange, type LeaveInput } from "./admin/rules";
@@ -47,8 +47,8 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
   const [[settings], shifts, leave, [closure], rows] = await Promise.all([
     sql<{ show_customer_phone_to_staff: boolean }[]>`select show_customer_phone_to_staff from settings`,
     sql<{ starts_at: string; ends_at: string; studio: string | null }[]>`
-      select sh.starts_at, sh.ends_at, ${studioName} as studio from staff_shifts sh join locations lo on lo.id = sh.location_id
-      where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)} order by sh.starts_at`,
+      select sh.starts_at, sh.ends_at, ${studioName} as studio from staff_shifts_on(${date}) sh join locations lo on lo.id = sh.location_id
+      where sh.staff_id = ${staffId} order by sh.starts_at`,
     sql<{ starts_at: Date; ends_at: Date }[]>`
       select starts_at, ends_at from staff_leave
       where staff_id = ${staffId} and status = 'approved' and starts_at < ${day.end} and ends_at > ${day.start}`,
@@ -57,10 +57,10 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
       select c.reason from salon_closures c
       where c.date = ${date}
         and (c.location_id is null
-             or not exists (select 1 from staff_shifts sh where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)}
+             or not exists (select 1 from staff_shifts_on(${date}) sh where sh.staff_id = ${staffId}
                             and sh.location_id not in (select location_id from salon_closures
                                                        where date = ${date} and location_id is not null))
-                and exists (select 1 from staff_shifts sh where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)}
+                and exists (select 1 from staff_shifts_on(${date}) sh where sh.staff_id = ${staffId}
                             and sh.location_id = c.location_id))
       order by c.location_id nulls first limit 1`,
     sql<
