@@ -121,8 +121,8 @@ body:has([data-admin-shell]) > [data-demo-banner] {
 /* Frosted glass for menus, popovers, toasts, sticky bars. DESIGN.md §5 Overlays */
 .glass {
   background: var(--menu);
+  /* No -webkit- line: the build adds it, and with both written here it keeps only the prefixed one. */
   backdrop-filter: blur(16px) saturate(1.6);
-  -webkit-backdrop-filter: blur(16px) saturate(1.6);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-layer);
 }

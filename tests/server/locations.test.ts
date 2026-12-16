@@ -3,8 +3,8 @@ import { sql } from "@/lib/db";
 import { addDays, formatTime, istToday, timeToMinutes, weekdayOf } from "@/lib/time";
 import type { AdminUser } from "@/server/admin/auth";
 import { createAdminBooking, getDaySchedule, getScheduleVersion, listBookings, moveBookingByAdmin } from "@/server/admin/bookings";
-import { assertArtistAccess, assertBookingAccess, createLocation, requireLocation, setLocationActive, updateLocation, type LocationInput } from "@/server/admin/locations";
-import { setStaffShifts } from "@/server/admin/staff-admin";
+import { assertArtistAccess, assertBookingAccess, createLocation, getStudioHours, getStudioSetup, requireLocation, setLocationActive, updateLocation, type LocationInput } from "@/server/admin/locations";
+import { listStaffAdmin, setStaffShifts } from "@/server/admin/staff-admin";
 import { addClosure, deleteClosure } from "@/server/admin/settings-admin";
 import { getAvailability } from "@/server/availability-query";
 import { closeBill, getReceipt, updateBillingSettings } from "@/server/billing";
@@ -72,7 +72,6 @@ beforeAll(async () => {
   await testSql`insert into opening_hours (location_id, weekday, opens_at, closes_at) values (${MAIN_STUDIO}, ${WEEKDAY}, '11:00', '20:00')
                 on conflict (location_id, weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
   ids.north = (await createLocation(details())).id;
-  await setLocationActive(ids.north, true);
   // North opens later than the first studio, whose hours it started with.
   await testSql`update opening_hours set opens_at = '13:00' where location_id = ${ids.north} and weekday = ${WEEKDAY}`;
 
@@ -90,6 +89,7 @@ beforeAll(async () => {
                 values (${a.id}, ${MAIN_STUDIO}, ${WEEKDAY}, '11:00', '20:00'),
                        (${b.id}, ${MAIN_STUDIO}, ${WEEKDAY}, '11:00', '15:00'),
                        (${b.id}, ${ids.north}, ${WEEKDAY}, '15:00', '20:00')`;
+  await setLocationActive(ids.north, true);
 });
 
 afterAll(async () => {
@@ -270,6 +270,20 @@ describe("reports", () => {
     expect(north.summary.bookings).toBe(1);
     const artist = await getReport({ ...base, categoryId: null, staffId: ids.b, locationId: ids.north });
     expect(artist.summary.capacityMinutes).toBe(300); // only their hours at North
+  });
+});
+
+describe("opening a studio", () => {
+  it("waits until someone who can be booked works there", async () => {
+    const { id } = await createLocation(details({ name: `${tag} West`, invoicePrefix: "WST" }));
+    expect(await getStudioSetup(id)).toMatchObject({ artists: 0 });
+    await expect(setLocationActive(id, true)).rejects.toMatchObject({ code: "no_artists" });
+    expect(await getStudioSetup(ids.north)).toEqual({ address: "12 North Road, Delhi", openDays: expect.any(Number), artists: 1 });
+    // The artist list says where each shift is, for adding someone to another studio.
+    const both = (await listStaffAdmin()).find((s) => s.id === ids.b);
+    expect(both).toMatchObject({ locationIds: [MAIN_STUDIO, ids.north], shifts: [{ start: "11:00", end: "15:00" }, { start: "15:00", end: "20:00", locationId: ids.north }] });
+    expect((await getStudioHours(ids.north)).find((h) => h.weekday === WEEKDAY)).toMatchObject({ opens: "13:00" });
+    await testSql`delete from locations where id = ${id}`;
   });
 });
 

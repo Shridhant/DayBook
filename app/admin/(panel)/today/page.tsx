@@ -6,6 +6,7 @@ import { PageBody, PageHeader } from "@/components/admin/admin-shell";
 import { DayCalendar } from "@/components/admin/day-calendar";
 import { DayNav } from "@/components/admin/day-nav";
 import { FollowStudio } from "@/components/admin/location-switcher";
+import { StudioSetupCard } from "@/components/admin/studio-setup";
 import { WeekStrip } from "@/components/admin/week-strip";
 import { Button } from "@/components/ui/button";
 import { Stat, StatEm, StatMoney } from "@/components/ui/card";
@@ -13,21 +14,21 @@ import { formatINR } from "@/lib/money";
 import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { bookingLocation, getDaySchedule } from "@/server/admin/bookings";
-import { getAdminScope } from "@/server/admin/locations";
+import { getAdminScope, getStudioSetup } from "@/server/admin/locations";
 
 export const metadata: Metadata = { title: "Calendar" };
 
 export default async function CalendarPage({ searchParams }: PageProps<"/admin/today">) {
   const user = await requirePageUser(); // defence in depth: the layout gate already checked
-  const { date: raw, booking: rawBooking } = await searchParams;
+  const { date: raw, booking: rawBooking, studio: rawStudio } = await searchParams;
   const today = istToday();
   const date = typeof raw === "string" && isDateKey(raw) ? raw : today;
   const scope = await getAdminScope(user);
   // ?booking=<id> (search, notifications, emails) opens that booking's panel, if it's on this day,
-  // at whichever studio it belongs to.
+  // at whichever studio it belongs to; ?studio=<id> opens that studio (an artist's day there).
   const linked = scope.options.length > 1 && z.uuid().safeParse(rawBooking).success ? await bookingLocation(String(rawBooking)) : null;
-  const studio = scope.options.find((l) => l.id === linked) ?? scope.current;
-  const schedule = await getDaySchedule(date, studio.id);
+  const studio = scope.options.find((l) => l.id === (linked ?? rawStudio)) ?? scope.current;
+  const [schedule, setup] = await Promise.all([getDaySchedule(date, studio.id), studio.active ? null : getStudioSetup(studio.id)]);
   const openId = typeof rawBooking === "string" && schedule.bookings.some((b) => b.id === rawBooking) ? rawBooking : null;
 
   const live = schedule.bookings.filter((b) => b.status !== "cancelled");
@@ -56,6 +57,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
       />
       <PageBody>
         {studio.id !== scope.current.id && <FollowStudio locationId={studio.id} />}
+        {setup && <StudioSetupCard studio={studio} setup={setup} canEdit={user.role === "owner"} />}
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat
             icon={CalendarCheck}

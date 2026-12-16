@@ -1,8 +1,10 @@
 "use client";
 
 import { Check, Store } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Select } from "@/components/ui/menu";
 import { ADMIN_LOCATION_COOKIE } from "@/lib/locations";
 import type { AdminScope } from "@/server/admin/locations";
@@ -23,7 +25,8 @@ export function useAdminScope(): AdminScope {
   return scope;
 }
 
-function remember(locationId: string) {
+/** Makes a studio the one on screen; follow with a navigation or `router.refresh()`. */
+export function viewStudio(locationId: string) {
   document.cookie = `${ADMIN_LOCATION_COOKIE}=${locationId}; path=/admin; max-age=31536000; samesite=lax${window.location.protocol === "https:" ? "; secure" : ""}`;
 }
 
@@ -36,11 +39,12 @@ export function StudioMenu({ side, className, children }: { side: "bottom" | "ri
 
   function pick(id: string) {
     if (id === current.id) return;
-    remember(id);
-    // A booking opened by link belongs to the studio being left, and would bring the page back to it.
+    viewStudio(id);
+    // A booking or studio opened by link would bring the page back to the one being left.
     const url = new URL(window.location.href);
-    if (url.searchParams.has("booking")) {
+    if (url.searchParams.has("booking") || url.searchParams.has("studio")) {
       url.searchParams.delete("booking");
+      url.searchParams.delete("studio");
       router.replace(`${url.pathname}${url.search}`);
     }
     router.refresh();
@@ -53,11 +57,15 @@ export function StudioMenu({ side, className, children }: { side: "bottom" | "ri
           {children}
         </button>
       </MenuTrigger>
-      <MenuContent side={side} align="start" className="w-56">
+      <MenuContent side={side} align="start" className="w-64">
         <MenuLabel>Switch studio</MenuLabel>
         {options.map((l) => (
-          <MenuItem key={l.id} onSelect={() => pick(l.id)} className="h-10 lg:h-8">
-            <Store /> <span className="min-w-0 flex-1 truncate">{studioLabel(l)}</span>
+          <MenuItem key={l.id} onSelect={() => pick(l.id)} className="h-auto min-h-10 py-1.5 lg:min-h-8">
+            <Store />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{l.name}</span>
+              {!l.active && <span className="block text-xs text-warning">Not open to customers yet</span>}
+            </span>
             {l.id === current.id && <Check aria-label="Current studio" />}
           </MenuItem>
         ))}
@@ -66,13 +74,13 @@ export function StudioMenu({ side, className, children }: { side: "bottom" | "ri
   );
 }
 
-/** On a page that opened another studio's booking by link: brings the sidebar along to that studio. */
+/** On a page that opened another studio by link (its booking, or an artist's day there): brings the sidebar along to that studio. */
 export function FollowStudio({ locationId }: { locationId: string }) {
   const router = useRouter();
   const { current } = useAdminScope();
   useEffect(() => {
     if (current.id === locationId) return;
-    remember(locationId);
+    viewStudio(locationId);
     router.refresh();
   }, [current.id, locationId, router]);
   return null;
@@ -89,5 +97,25 @@ export function StudioFilter({ value }: { value: string | null }) {
       aria-label="Studio"
       options={[{ value: "", label: "All studios" }, ...options.map((l) => ({ value: l.id, label: studioLabel(l) }))]}
     />
+  );
+}
+
+/** Artists and Services: the sidebar's studio, or everything (`?studio=all`). Nothing to choose with one studio. */
+export function StudioView({ all, path }: { all: boolean; path: string }) {
+  const { current, options } = useAdminScope();
+  if (options.length < 2) return null;
+  return (
+    <nav aria-label="Studio" className="flex min-w-0 flex-wrap gap-1">
+      {[
+        { all: false, label: current.name },
+        { all: true, label: "All studios" },
+      ].map((v) => (
+        <Button key={v.label} asChild variant={v.all === all ? "muted" : "ghost"}>
+          <Link href={v.all ? `${path}?studio=all` : path} aria-current={v.all === all ? "page" : undefined}>
+            <span className="truncate">{v.label}</span>
+          </Link>
+        </Button>
+      ))}
+    </nav>
   );
 }

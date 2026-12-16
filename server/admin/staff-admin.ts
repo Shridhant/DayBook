@@ -21,6 +21,7 @@ export type StaffListItem = {
   workDays: number[];
   /** Studios they have shifts at. */
   locationIds: string[];
+  shifts: StaffDetail["shifts"];
   sortOrder: number;
 };
 
@@ -51,12 +52,13 @@ const NEXT_BOOKINGS = 5;
 /** `locationId`: only artists with shifts at that studio (a front desk login kept to one). */
 export async function listStaffAdmin(locationId: string | null = null): Promise<StaffListItem[]> {
   const rows = await sql<
-    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number; skill_count: number; work_days: number[] | null; location_ids: string[] | null }[]
+    { id: string; name: string; specialties: string | null; photo_path: string | null; active: boolean; show_on_website: boolean; sort_order: number; skill_count: number; shifts: StaffDetail["shifts"] | null }[]
   >`
     select st.id, st.name, st.specialties, st.photo_path, st.active, st.show_on_website, st.sort_order,
            (select count(*)::int from staff_services ss where ss.staff_id = st.id) as skill_count,
-           (select array_agg(distinct sh.weekday order by sh.weekday) from staff_shifts sh where sh.staff_id = st.id) as work_days,
-           (select array_agg(distinct sh.location_id) from staff_shifts sh where sh.staff_id = st.id) as location_ids
+           (select json_agg(json_build_object('weekday', sh.weekday, 'start', to_char(sh.starts_at, 'HH24:MI'), 'end', to_char(sh.ends_at, 'HH24:MI'), 'locationId', sh.location_id)
+                            order by sh.weekday, sh.starts_at)
+            from staff_shifts sh where sh.staff_id = st.id) as shifts
     from staff st
     ${locationId ? sql`where exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})` : sql``}
     order by st.active desc, st.sort_order, st.name`;
@@ -68,8 +70,9 @@ export async function listStaffAdmin(locationId: string | null = null): Promise<
     active: r.active,
     showOnWebsite: r.show_on_website,
     skillCount: r.skill_count,
-    workDays: r.work_days ?? [],
-    locationIds: r.location_ids ?? [],
+    workDays: [...new Set((r.shifts ?? []).map((s) => s.weekday))],
+    locationIds: [...new Set((r.shifts ?? []).map((s) => s.locationId))],
+    shifts: r.shifts ?? [],
     sortOrder: r.sort_order,
   }));
 }

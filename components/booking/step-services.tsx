@@ -29,6 +29,11 @@ export function ServicesStep({
           {notice}
         </Alert>
       )}
+      {menu.services.length === 0 && (
+        <Alert tone="warning" className="mt-6">
+          There&apos;s nothing to book here right now. Please try again later, or pick another studio.
+        </Alert>
+      )}
       <div className="mt-6 space-y-8">
         {menu.categories.map((category) => {
           const services = menu.services.filter((s) => s.categoryId === category.id);

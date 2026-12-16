@@ -93,6 +93,35 @@ export async function assertLeaveAccess(user: AdminUser, leaveId: string): Promi
   await assertArtistAccess(user, row.staff_id);
 }
 
+/* ---------- Setting up a new studio ---------- */
+
+/** Artists customers could book there: on the roster, with a shift and a service. */
+const bookableArtists = (locationId: string) => sql`
+  select count(*)::int from staff st
+  where st.active
+    and exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})
+    and exists (select 1 from staff_services ss join services sv on sv.id = ss.service_id and sv.active where ss.staff_id = st.id)`;
+
+export type StudioSetup = { address: string | null; openDays: number; artists: number };
+
+/** What a studio that isn't open still needs, for the checklist on its calendar. */
+export async function getStudioSetup(locationId: string): Promise<StudioSetup> {
+  const [row] = await sql<StudioSetup[]>`
+    select address, (select count(*)::int from opening_hours oh where oh.location_id = l.id) as "openDays",
+           (${bookableArtists(locationId)}) as artists
+    from locations l where id = ${locationId}`;
+  if (!row) throw notFound("Studio");
+  return row;
+}
+
+export type StudioHours = { weekday: number; opens: string; closes: string }[];
+
+export async function getStudioHours(locationId: string): Promise<StudioHours> {
+  return sql<StudioHours>`
+    select weekday, to_char(opens_at, 'HH24:MI') as opens, to_char(closes_at, 'HH24:MI') as closes
+    from opening_hours where location_id = ${locationId} order by weekday`;
+}
+
 /* ---------- Editing (owner) ---------- */
 
 export type LocationInput = Omit<AdminLocation, "id" | "active" | "slug">;
@@ -158,7 +187,7 @@ export async function updateLocation(id: string, input: LocationInput): Promise<
   refreshPublic("catalog");
 }
 
-/** Takes a studio off the website and booking page, or puts it back. Its history always stays. */
+/** Takes a studio off the website and booking page, or puts it on (once someone works there). Its history always stays. */
 export async function setLocationActive(id: string, active: boolean): Promise<void> {
   await sql.begin(async (tx) => {
     // Locks every studio, so two changes at once can't close the last one.
@@ -173,6 +202,11 @@ export async function setLocationActive(id: string, active: boolean): Promise<vo
       if (upcoming) {
         throw new AdminError(409, "has_bookings", `${upcoming} upcoming ${upcoming === 1 ? "booking is" : "bookings are"} at this studio. Cancel or finish them first.`);
       }
+    }
+    if (active) {
+      // Customers would pick it and find nothing to book.
+      const [{ artists }] = await tx<{ artists: number }[]>`select (${bookableArtists(id)}) as artists`;
+      if (!artists) throw new AdminError(409, "no_artists", "Choose who works at this studio first, on the Artists page.");
     }
     await tx`update locations set active = ${active} where id = ${id}`;
   });

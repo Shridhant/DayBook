@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy, Plus, Store } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import type { GstMode } from "@/lib/billing";
 import { paiseToRupeesInput } from "@/lib/money";
 import type { AdminLocation } from "@/server/admin/locations";
 import { AdminFetchError, adminFetch, useMutation } from "./admin-kit";
+import { viewStudio } from "./location-switcher";
 import { EditDialog, Row, Rows } from "./settings-form";
 
 /**
@@ -33,7 +35,7 @@ export function StudiosSection({ studios, gstMode }: { studios: AdminLocation[];
   const several = studios.length > 1;
 
   return (
-    <>
+    <div id="studios" className="scroll-mt-4">
       <Section
         icon={Store}
         title="Studios"
@@ -79,11 +81,12 @@ export function StudiosSection({ studios, gstMode }: { studios: AdminLocation[];
       <Dialog open={open} onOpenChange={setOpen}>
         <StudioDialog key={session} studio={editing} several={several} gstMode={gstMode} onDone={() => setOpen(false)} />
       </Dialog>
-    </>
+    </div>
   );
 }
 
 function StudioDialog({ studio, several, gstMode, onDone }: { studio: AdminLocation | null; several: boolean; gstMode: GstMode; onDone: () => void }) {
+  const router = useRouter();
   const { run, busy } = useMutation();
   const [form, setForm] = useState({
     name: studio?.name ?? "",
@@ -106,14 +109,19 @@ function StudioDialog({ studio, several, gstMode, onDone }: { studio: AdminLocat
     setError(null);
     const send = async () => {
       try {
-        await adminFetch(studio ? `/api/admin/locations/${studio.id}` : "/api/admin/locations", { method: studio ? "PUT" : "POST", body: form });
+        const saved = await adminFetch<{ id?: string } | undefined>(studio ? `/api/admin/locations/${studio.id}` : "/api/admin/locations", { method: studio ? "PUT" : "POST", body: form });
+        if (!studio && saved?.id) {
+          // Straight to its calendar, where a checklist shows what's left before it can open.
+          viewStudio(saved.id);
+          router.push("/admin/today");
+        }
         if (studio && active !== studio.active) await adminFetch(`/api/admin/locations/${studio.id}/active`, { method: "PUT", body: { active } });
       } catch (e) {
         setError({ field: e instanceof AdminFetchError ? e.field : undefined, message: e instanceof Error ? e.message : "Couldn't save." });
         throw e;
       }
     };
-    if (await run(send, studio ? "Studio saved" : "Studio added. Set its hours and artists, then open it.")) onDone();
+    if (await run(send, studio ? "Studio saved" : "Studio added. Next, choose who works there.")) onDone();
   }
 
   return (

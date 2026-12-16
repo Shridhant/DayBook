@@ -1,8 +1,10 @@
 "use client";
 
 import { CalendarOff, Check } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
@@ -16,6 +18,7 @@ import { cn } from "@/lib/utils";
 import type { AdminBooking, DaySchedule } from "@/server/admin/bookings";
 import { BookingSheet } from "./booking-sheet";
 import { STATUS_LABEL } from "./booking-ui";
+import { useAdminScope } from "./location-switcher";
 import { movedToast, postMove } from "./move-booking-dialog";
 import { useBookingDrag, type DragTarget } from "./use-booking-drag";
 import { useLiveSchedule, type LiveStatus } from "./use-live-schedule";
@@ -216,6 +219,8 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
     return () => timers.forEach(clearTimeout);
   }, []);
 
+  const scope = useAdminScope();
+
   async function confirmMove(move: PendingMove) {
     try {
       const moved = await postMove(move.booking.id, { date: schedule.date, startMinutes: move.startMin, staffId: move.staffId });
@@ -229,8 +234,18 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
 
   if (!range || columns.length === 0) {
     return (
-      <EmptyState icon={CalendarOff} title={schedule.closureReason ? `Closed: ${schedule.closureReason}` : "Nobody is working this day"}>
-        No shifts or bookings for this date.
+      <EmptyState
+        icon={CalendarOff}
+        title={schedule.closureReason ? `Closed: ${schedule.closureReason}` : "Nobody is working this day"}
+        action={
+          !schedule.closureReason && (
+            <Button asChild>
+              <Link href="/admin/staff">See artists and their days</Link>
+            </Button>
+          )
+        }
+      >
+        No shifts or bookings for this date{scope.several && ` at ${scope.current.name}`}.
       </EmptyState>
     );
   }

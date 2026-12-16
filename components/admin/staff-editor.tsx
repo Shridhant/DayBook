@@ -52,6 +52,11 @@ type Week = Record<number, Range[]>;
 const shortTime = (hhmm: string) => (hhmm === "24:00" ? "midnight" : formatTime(timeToMinutes(hhmm)).replace(":00", ""));
 const rangeLabel = (r: { start: string; end: string }) => `${shortTime(r.start)} – ${shortTime(r.end)}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A day on the calendar of the studio they work at then (the sidebar may be on another one). */
+const calendarHref = (date: DateKey | null, ranges: Range[]) => {
+  const query = new URLSearchParams({ ...(date && { date }), ...(ranges[0] && { studio: ranges[0].locationId }) }).toString();
+  return `/admin/today${query && `?${query}`}`;
+};
 const firstName = (name: string) => name.split(" ")[0];
 
 function weekOf(staff: StaffDetail): Week {
@@ -120,7 +125,7 @@ export function StaffEditor({
           </div>
           <div className="flex flex-wrap gap-2 md:justify-end">
             <Button asChild size="md">
-              <Link href="/admin/today">
+              <Link href={calendarHref(null, week[weekdayOf(staff.week[0].date)].length ? week[weekdayOf(staff.week[0].date)] : WEEK.flatMap((d) => week[d]))}>
                 <CalendarDays /> Calendar
               </Link>
             </Button>
@@ -227,7 +232,7 @@ function WeekCard({ staff, week }: { staff: StaffDetail; week: Week }) {
           return (
             <li key={d.date} className="min-w-0">
               <Link
-                href={`/admin/today?date=${d.date}`}
+                href={calendarHref(d.date, d.ranges)}
                 aria-label={`${formatDate(d.date)}: ${off ? (d.wholeDay ? "on leave" : "day off") : `${plural(d.bookings, "booking")}, ${Math.round(d.share * 100)}% booked`}`}
                 className={cn(
                   "group flex h-full flex-col items-center rounded-xl border px-1 pt-2 pb-2.5 text-center transition-colors outline-none hover:bg-hover/60 focus-visible:ring-3 focus-visible:ring-accent/25",

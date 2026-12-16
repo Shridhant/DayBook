@@ -382,7 +382,7 @@ function ClosedCard({ closed, booking }: { closed: Closed; booking: AdminBooking
           </Button>
         )}
         <Button asChild size="md" variant="ghost">
-          <Link href={`/admin/today?date=${booking.date}`}>Back to calendar</Link>
+          <Link href={`/admin/today?date=${booking.date}&studio=${booking.location.id}`}>Back to calendar</Link>
         </Button>
       </div>
     </section>

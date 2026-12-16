@@ -15,7 +15,7 @@ import { formatDuration } from "@/lib/time";
 import type { LocationOption } from "@/server/admin/locations";
 import type { AdminCategory, AdminService } from "@/server/admin/services-admin";
 import type { StaffListItem } from "@/server/admin/staff-admin";
-import { studioLabel } from "./location-switcher";
+import { studioLabel, StudioView } from "./location-switcher";
 import { adminFetch, ImageUpload, RowActions, useMutation } from "./admin-kit";
 
 type Form = {
@@ -65,18 +65,25 @@ function toForm(s: AdminService | null, categoryId: string): Form {
       };
 }
 
-/** `studios`: with several, a service can cost more or less at one of them. Empty for a one-studio salon. */
+/**
+ * One menu for the whole salon. `studios`: with several, a service can cost more or less at one of
+ * them (empty for a one-studio salon). `at`: the studio being looked at, for its prices and artists.
+ */
 export function ServicesManager({
   categories,
   services,
   staff,
   studios,
+  at,
 }: {
   categories: AdminCategory[];
   services: AdminService[];
   staff: StaffListItem[];
   studios: LocationOption[];
+  at: LocationOption | null;
 }) {
+  const artistsFor = (s: AdminService) => (at ? s.staffIds.filter((id) => staff.some((a) => a.id === id && a.locationIds.includes(at.id))) : s.staffIds).length;
+  const ownPrice = (s: AdminService) => (at ? s.locationPrices.find((p) => p.locationId === at.id)?.pricePaise : undefined);
   const { run, busy } = useMutation();
   const [editing, setEditing] = useState<{ id: string | null; form: Form } | null>(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
@@ -107,14 +114,22 @@ export function ServicesManager({
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap justify-end gap-1.5">
-        <Button onClick={() => setCategoriesOpen(true)}>
-          <FolderPlus /> Categories
-        </Button>
-        <Button variant="primary" onClick={() => open(null)} disabled={!categories.length}>
-          <Plus /> Add service
-        </Button>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <StudioView all={!at} path="/admin/services" />
+        <div className="ml-auto flex gap-1.5">
+          <Button onClick={() => setCategoriesOpen(true)}>
+            <FolderPlus /> Categories
+          </Button>
+          <Button variant="primary" onClick={() => open(null)} disabled={!categories.length}>
+            <Plus /> Add service
+          </Button>
+        </div>
       </div>
+      {at && (
+        <p className="mb-4 text-[13px] text-muted">
+          All your studios share one menu. A service is offered at {at.name} when an artist who does it works there, and can have its own price here.
+        </p>
+      )}
 
       {categories.length === 0 ? (
         <EmptyState icon={Scissors} title="Start with a category" action={<Button onClick={() => setCategoriesOpen(true)}>Add a category</Button>}>
@@ -179,8 +194,9 @@ export function ServicesManager({
                           <td className="td tabular-nums">{formatDuration(s.durationMin)}</td>
                           <td className="td text-right tabular-nums">
                             {s.priceIsFrom && <span className="text-muted">from </span>}
-                            {formatINR(s.pricePaise)}
-                            {studios.length > 0 && s.locationPrices.length > 0 && (
+                            {formatINR(ownPrice(s) ?? s.pricePaise)}
+                            {ownPrice(s) !== undefined && <span className="block text-xs text-muted">menu {formatINR(s.pricePaise)}</span>}
+                            {!at && studios.length > 0 && s.locationPrices.length > 0 && (
                               <span
                                 className="block text-xs text-muted"
                                 title={s.locationPrices.map((p) => `${studios.find((l) => l.id === p.locationId)?.name ?? "Studio"}: ${formatINR(p.pricePaise)}`).join("\n")}
@@ -193,7 +209,7 @@ export function ServicesManager({
                             {s.bookingAmountOverridePaise === null ? "Default" : formatINR(s.bookingAmountOverridePaise)}
                           </td>
                           <td className="td">
-                            {s.staffIds.length ? <span className="tabular-nums">{s.staffIds.length}</span> : <Chip tone="warning">None: not bookable</Chip>}
+                            {artistsFor(s) ? <span className="tabular-nums">{artistsFor(s)}</span> : <Chip tone="warning">{at && s.staffIds.length ? "Nobody here does it" : "None: not bookable"}</Chip>}
                           </td>
                           <td className="td w-10 text-right">
                             <RowActions
