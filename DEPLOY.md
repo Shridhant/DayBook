@@ -1,6 +1,6 @@
 # Deploying Daybook
 
-- **The demo** (`daybook.cembers.in`): sections 1–7, done once.
+- **The demo** (`daybook.cembers.in`): sections 1–8, done once.
 - **A client's salon** (`<salon>.cembers.in`): [Adding a salon](#adding-a-salon). Every salon runs this same code.
 - **After a change:** [Updating](#updating).
 
@@ -154,6 +154,16 @@ Dashboard → Webhooks → Add: URL `https://daybook.cembers.in/api/webhooks/raz
 * * * * * curl -fsS -H "Authorization: Bearer <CRON_SECRET>" http://127.0.0.1:3100/api/cron/email > /dev/null
 ```
 
+## 8. Know when a site goes down
+
+Nothing on the server can tell you the server is down, so use a free outside checker such as
+[UptimeRobot](https://uptimerobot.com). Add one monitor per salon, checking every 5 minutes:
+
+- URL: `https://daybook.cembers.in/api/health`, type HTTP(s), alert to your email or phone.
+
+It answers `200` when the site and its database both work, and `503` when the database doesn't. Don't
+check the home page instead: it's cached, so it keeps loading when nobody can book.
+
 ---
 
 # Adding a salon
@@ -232,6 +242,8 @@ once a test booking works. After each change: `bash ~/daybook/deploy/restart.sh 
   amount and cancellation rules, billing and GST, portfolio photos.
 - Read their policy pages (`/privacy`, `/terms`, `/cancellation-policy`, `/contact`): the legal name
   and contact details must be right.
+- Add an uptime check for `https://glambykaizen.cembers.in/api/health`
+  ([section 8](#8-know-when-a-site-goes-down)).
 - Make one real booking with live keys, see it in the admin and the emails, then refund it.
 
 ## Where a salon lives on the server

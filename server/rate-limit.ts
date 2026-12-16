@@ -9,12 +9,15 @@ import { sql } from "@/lib/db";
 
 export type RateLimitRule = { limit: number; windowSeconds: number };
 
+/**
+ * One IP is often many customers (salon Wi-Fi, mobile networks that share addresses), so the per-IP
+ * limits leave room for a rush and only stop floods. The per-phone limit is what's tight.
+ */
 export const LIMITS = {
-  /** Holding a slot: generous for a real customer changing their mind, tight for bots. */
-  holdPerIp: { limit: 10, windowSeconds: 600 },
+  holdPerIp: { limit: 50, windowSeconds: 600 },
   holdPerPhone: { limit: 6, windowSeconds: 3600 },
-  paymentPerIp: { limit: 20, windowSeconds: 600 },
-  availabilityPerIp: { limit: 120, windowSeconds: 60 },
+  paymentPerIp: { limit: 100, windowSeconds: 600 },
+  availabilityPerIp: { limit: 600, windowSeconds: 60 },
   /** Manage-booking actions (cancel, move). Viewing times uses availabilityPerIp. */
   managePerIp: { limit: 20, windowSeconds: 600 },
 } satisfies Record<string, RateLimitRule>;

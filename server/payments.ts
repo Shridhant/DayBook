@@ -1,5 +1,5 @@
 import "server-only";
-import postgres from "postgres";
+import postgres, { type Sql, type TransactionSql } from "postgres";
 import { sql } from "@/lib/db";
 import { formatINR } from "@/lib/money";
 import { isSettled, nextPaymentStatus, type PaymentStatus } from "@/lib/payment-status";
@@ -116,9 +116,10 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
 
   return sql.begin(async (tx) => {
     const [row] = await tx<
-      { id: string; booking_id: string; amount_paise: number; status: PaymentStatus; rzp_payment_id: string | null; needs_review: boolean; code: string }[]
+      { id: string; booking_id: string; amount_paise: number; status: PaymentStatus; rzp_payment_id: string | null; needs_review: boolean; code: string; booked: boolean }[]
     >`
-      select p.id, p.booking_id, p.amount_paise, p.status, p.rzp_payment_id, p.needs_review, b.code
+      select p.id, p.booking_id, p.amount_paise, p.status, p.rzp_payment_id, p.needs_review, b.code,
+             b.status in ('confirmed', 'completed') as booked
       from payments p join bookings b on b.id = p.booking_id
       where p.rzp_order_id = ${payment.order_id ?? ""}
       for update of p`;
@@ -140,7 +141,8 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
       // The same capture again (verify, payment.captured and order.paid all report it): it was
       // handled the first time. Don't re-judge it against the booking's current state, or a
       // booking cancelled or marked no-show since would raise a false "refund this" alert.
-      if (row.rzp_payment_id === payment.id) return result(row.needs_review ? "needs_review" : "already_confirmed");
+      // A flag on a booking that stands is about an extra payment, so the customer still sees "confirmed".
+      if (row.rzp_payment_id === payment.id) return result(row.needs_review && !row.booked ? "needs_review" : "already_confirmed");
       // A second payment on an order that was already paid.
       await tx`update payments set needs_review = true where id = ${row.id}`;
       await onPaymentNeedsReview(
@@ -160,7 +162,11 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
       set rzp_payment_id = ${payment.id}, status = ${nextPaymentStatus(row.status, payment.status) ?? row.status}, raw = ${tx.json(payment)}
       where id = ${row.id}`;
 
-    if (payment.status !== "captured") return result("processing");
+    if (payment.status !== "captured") {
+      // Authorized only. If another order already paid for the booking, settlePayment leaves this one
+      // uncaptured, so no money is taken and there's nothing to wait for.
+      return result(row.booked && (await paidByAnotherOrder(tx, row)) ? "already_confirmed" : "processing");
+    }
 
     if (payment.amount !== row.amount_paise || payment.currency !== "INR") {
       await tx`update payments set needs_review = true where id = ${row.id}`;
@@ -178,7 +184,20 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
              starts_at as "startsAt", ends_at as "endsAt"
       from bookings where id = ${row.booking_id} for update`;
 
-    if (booking.status === "confirmed" || booking.status === "completed") return result("already_confirmed");
+    // Usually one order per booking, but two can exist (e.g. two tabs starting the payment together).
+    // The booking row is locked, so when both are captured at once the second one sees the first.
+    const booked = booking.status === "confirmed" || booking.status === "completed";
+    if ((booked || booking.status === "no_show") && (await paidByAnotherOrder(tx, row))) {
+      await tx`update payments set needs_review = true where id = ${row.id}`;
+      await onPaymentNeedsReview(
+        tx,
+        row.booking_id,
+        payment.id,
+        `The customer paid twice: a second payment (${payment.id}, ${formatINR(payment.amount)}) came in after the booking was paid. The booking is fine; refund the extra ${formatINR(payment.amount)} from it in the admin.`,
+      );
+      return result("already_confirmed");
+    }
+    if (booked) return result("already_confirmed");
 
     if (booking.status === "pending" || booking.status === "expired") {
       // A late payment for an expired hold still confirms if nobody has taken the slot since, or
@@ -208,6 +227,15 @@ export async function recordPayment(payment: RazorpayPayment): Promise<{ outcome
   });
 }
 
+/** Whether a different Razorpay order already took the money for this booking. */
+async function paidByAnotherOrder(db: Sql | TransactionSql, row: { id: string; booking_id: string }): Promise<boolean> {
+  const [other] = await db`
+    select 1 from payments
+    where booking_id = ${row.booking_id} and id <> ${row.id} and status in ('captured', 'refunded', 'partially_refunded')
+    limit 1`;
+  return Boolean(other);
+}
+
 /**
  * Fetches the payment from Razorpay (authoritative), captures it if it's only authorized, then
  * records it. Used by the verify endpoint and the payment.authorized webhook.
@@ -221,7 +249,7 @@ export async function settlePayment(
   if (opts.expectedOrderId && payment.order_id !== opts.expectedOrderId) {
     return { outcome: "unknown_order", code: null, orderId: payment.order_id ?? null };
   }
-  // Capture only the order's first payment. A second one stays uncaptured so Razorpay releases it,
+  // Capture only the booking's first payment. A second one stays uncaptured so Razorpay releases it,
   // instead of charging the customer twice.
   if (payment.status === "authorized" && !(await paidByAnotherPayment(payment))) {
     try {
@@ -238,7 +266,10 @@ export async function settlePayment(
 
 async function paidByAnotherPayment(payment: RazorpayPayment): Promise<boolean> {
   if (!payment.order_id) return false;
-  const [row] = await sql<{ status: PaymentStatus; rzp_payment_id: string | null }[]>`
-    select status, rzp_payment_id from payments where rzp_order_id = ${payment.order_id}`;
-  return Boolean(row && isSettled(row.status) && row.rzp_payment_id !== payment.id);
+  const [row] = await sql<{ id: string; booking_id: string; status: PaymentStatus; rzp_payment_id: string | null; booked: boolean }[]>`
+    select p.id, p.booking_id, p.status, p.rzp_payment_id, b.status in ('confirmed', 'completed') as booked
+    from payments p join bookings b on b.id = p.booking_id where p.rzp_order_id = ${payment.order_id}`;
+  if (!row) return false;
+  if (isSettled(row.status)) return row.rzp_payment_id !== payment.id;
+  return row.booked && (await paidByAnotherOrder(sql, row));
 }

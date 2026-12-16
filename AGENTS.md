@@ -97,6 +97,7 @@ app/
     payments/verify/   verify checkout signature (UX only, not final)
     webhooks/razorpay/ source of truth for payment state
     auth/[...all]/     Better Auth handler
+    health/            for an uptime checker: 200 when the app and database answer, else 503
 components/ui/         design-system components (see /kit in dev for every component)
 components/site/       landing-page sections
 components/booking/    customer booking flow
@@ -249,7 +250,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 | Machine | Column | Rules | Tests |
 |---|---|---|---|
 | Booking | `bookings.status` | `lib/booking-status.ts`: the full diagram, including system transitions; admin/staff actions are the `TRANSITIONS` table | `tests/server/booking-status.test.ts` |
-| Payment | `payments.status` | `lib/payment-status.ts`: forward only; captured is settled. A repeat of the same capture returns its first outcome; a second payment on a paid order is flagged and never captured | `tests/lib/payment-status.test.ts`, `tests/server/payments.test.ts` |
+| Payment | `payments.status` | `lib/payment-status.ts`: forward only; captured is settled. A repeat of the same capture returns its first outcome; a second payment on a paid order is flagged and never captured; a second order paid for the same booking is flagged with its own amount, so the owner refunds just the extra | `tests/lib/payment-status.test.ts`, `tests/server/payments.test.ts` |
 | Refund | `refunds.status` | `lib/refund-status.ts`: creating → pending → processed, or → failed; processed/failed are final | `tests/lib/refund-status.test.ts`, `tests/server/refunds.test.ts` |
 | Email outbox | `email_outbox.status` | `server/email.ts`: pending → sending → sent; a failure goes back to pending with backoff, then failed after `MAX_ATTEMPTS`; older than a day → expired; stuck in sending for 10 min → pending | `tests/server/notifications.test.ts` |
 | Leave | `staff_leave.status` | requested → approved or rejected (front desk, `server/admin/staff-admin.ts`); a technician may withdraw (delete) only while requested | `tests/server/staff-portal.test.ts` |
@@ -337,7 +338,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - File-system calls on runtime paths (like `UPLOAD_DIR`) need `/*turbopackIgnore: true*/`, or the build traces the whole project into the deploy output.
 - Instagram embeds: accept only `https://www.instagram.com/(p|reel)/<id>/` URLs; validate before storing.
 - Return generic error messages to clients; log details server-side.
-- Public endpoints are rate-limited in Postgres (`server/rate-limit.ts`, `LIMITS`): hold 10/10 min per IP + 6/hour per phone, payment start 20/10 min, availability 120/min. Client IP comes from proxy headers, so **the app must only be reachable through Nginx/Cloudflare, never directly** (it listens on 127.0.0.1:3100; Nginx overwrites `X-Real-IP`/`X-Forwarded-For` and clears `CF-Connecting-IP`). Add Cloudflare Turnstile if spam still appears.
+- Public endpoints are rate-limited in Postgres (`server/rate-limit.ts`, `LIMITS`): hold 50/10 min per IP + 6/hour per phone, payment start 100/10 min per IP, availability 600/min per IP. Keep the per-IP ones roomy: salon Wi-Fi and mobile networks put many customers behind one IP. Client IP comes from proxy headers, so **the app must only be reachable through Nginx/Cloudflare, never directly** (it listens on 127.0.0.1:3100; Nginx overwrites `X-Real-IP`/`X-Forwarded-For` and clears `CF-Connecting-IP`). Add Cloudflare Turnstile if spam still appears.
 - Security headers live in `lib/security-headers.ts` (applied in `next.config.ts`). The CSP follows Next's "without nonces" setup on purpose: nonces would force dynamic rendering and break partial prerendering. Every external origin is allow-listed explicitly (Razorpay, Instagram, Google Maps). **Adding a third-party script, frame or API means updating the CSP and re-testing a Razorpay payment.**
 - Policy pages (`/privacy`, `/terms`, `/cancellation-policy`, `/contact`) must describe what the system actually does. Change them when behaviour changes (new data collected, new processor, refund rules).
 

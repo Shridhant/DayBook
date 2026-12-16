@@ -48,6 +48,18 @@ describe("clientIp", () => {
 });
 
 describe("POST /api/bookings/hold", () => {
+  it("lets 40 people on one shared connection (salon Wi-Fi, mobile network) try to book", async () => {
+    const ip = `203.0.113.${Date.now() % 250}`;
+    const key = `hold:ip:${ip}`;
+    await testSql`delete from request_limits where key = ${key}`;
+    const statuses = await Promise.all(
+      Array.from({ length: 40 }, async () =>
+        (await holdRoute(new Request("http://test/api/bookings/hold", { method: "POST", headers: { "x-real-ip": ip }, body: "{}" }))).status),
+    );
+    expect(new Set(statuses)).toEqual(new Set([400])); // the empty body is refused, not the connection
+    await testSql`delete from request_limits where key = ${key}`;
+  });
+
   it("returns 429 with Retry-After once an IP exceeds the hold limit", async () => {
     const ip = `198.51.100.${Date.now() % 250}`;
     await testSql`

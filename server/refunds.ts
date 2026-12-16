@@ -54,7 +54,7 @@ export async function refundBooking(params: {
     const payments = await tx<{ id: string; rzp_payment_id: string; refundable: number }[]>`
       select id, rzp_payment_id, amount_paise - refunded_paise as refundable from payments
       where booking_id = ${params.bookingId} and status = 'captured' and rzp_payment_id is not null
-      order by amount_paise - refunded_paise desc
+      order by needs_review desc, amount_paise - refunded_paise desc
       for update`;
     const refundable = payments.reduce((sum, p) => sum + p.refundable, 0);
     if (refundable <= 0) throw new RefundError("nothing_to_refund", "Nothing paid online is left to refund on this booking.");
@@ -63,7 +63,8 @@ export async function refundBooking(params: {
     if (!Number.isInteger(amount) || amount <= 0) throw new RefundError("too_much", "Enter an amount to refund.");
     if (amount > refundable) throw new RefundError("too_much", `You can refund at most ${formatINR(refundable)}.`);
 
-    // Usually one payment per booking; split across several if needed, largest first.
+    // Usually one payment per booking; split across several if needed: flagged ones first
+    // (after a double payment that's the extra one), then the largest.
     const rows: { id: string; paymentId: string; rzpPaymentId: string; amount: number }[] = [];
     let left = amount;
     for (const p of payments) {

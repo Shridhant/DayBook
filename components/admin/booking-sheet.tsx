@@ -206,6 +206,9 @@ export function BookingSheet({
   const actions = allowed.filter((a) => a !== "complete" && !(a === "reopen" && booking?.bill));
   const noShowLater = !readOnly && booking?.status === "confirmed" && new Date(booking.startsAt) > now;
   const movable = Boolean(booking && !readOnly && artists && canMove(booking.status));
+  // Paid twice on a booking that stands: only the extra goes back, not the booking amount as well.
+  const paidExtra = Boolean(booking && booking.status !== "cancelled" && booking.refundDue && booking.paidPaise > booking.amountDueNowPaise);
+  const refundSuggestion = booking ? (paidExtra ? booking.paidPaise - booking.amountDueNowPaise : booking.paidPaise) : 0;
   const dueAtStudio = booking ? Math.max(0, booking.totalPaise - booking.paidPaise) : 0;
   const phoneE164 = booking ? toE164(booking.customer.phone) : null;
   const profileHref = booking ? `/admin/customers/${booking.customer.id}` : "";
@@ -225,7 +228,9 @@ export function BookingSheet({
 
               {booking.refundDue && (
                 <Alert size="app" tone="warning" title="Refund due">
-                  {formatINR(booking.paidPaise)} was paid online and is due back to the customer.
+                  {paidExtra
+                    ? `The customer paid twice. The extra ${formatINR(refundSuggestion)} is due back to them.`
+                    : `${formatINR(refundSuggestion)} was paid online and is due back to the customer.`}
                   {!isOwner && " Ask the owner to refund it."}
                 </Alert>
               )}
@@ -400,7 +405,7 @@ export function BookingSheet({
                       disabled={busy !== null}
                       loading={busy === "refund" && !refundOpen}
                       onClick={() => {
-                        setRefundAmount(String(booking.paidPaise / 100));
+                        setRefundAmount(String(refundSuggestion / 100));
                         setRefundOpen(true);
                       }}
                     >

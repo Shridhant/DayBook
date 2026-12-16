@@ -129,6 +129,18 @@ describe("refundBooking", () => {
     await expect(refundBooking({ bookingId, userId: null, source: "admin" })).rejects.toMatchObject({ code: "nothing_to_refund" });
   });
 
+  it("takes a refund from the flagged extra payment first after a double payment", async () => {
+    const { bookingId, paymentId } = await paidBooking({ status: "confirmed" });
+    const extraId = `pay_${tag}extra`;
+    await testSql`
+      insert into payments (booking_id, rzp_order_id, rzp_payment_id, amount_paise, status, needs_review)
+      values (${bookingId}, ${`order_${tag}extra`}, ${extraId}, 50000, 'captured', true)`;
+    stubAccepting();
+    await refundBooking({ bookingId, amountPaise: 50000, userId: null, source: "admin" });
+    expect(await paymentState(extraId)).toEqual({ refunded_paise: 50000, needs_review: false });
+    expect(await paymentState(paymentId)).toEqual({ refunded_paise: 0, needs_review: false });
+  });
+
   it("can't refund twice when two requests race", async () => {
     const { bookingId, paymentId } = await paidBooking();
     const fetchMock = stubAccepting();

@@ -217,6 +217,63 @@ describe("recordPayment", () => {
   });
 });
 
+/* ---------- Two orders for one booking ---------- */
+
+describe("a booking paid through two orders", () => {
+  async function twoOrders() {
+    const { bookingId, orderId } = await makeBooking();
+    const extraOrder = `order_${tag}extra${++seq}`;
+    await testSql`insert into payments (booking_id, rzp_order_id, amount_paise) values (${bookingId}, ${extraOrder}, 50000)`;
+    return { bookingId, orderId: orderId!, extraOrder };
+  }
+  const reviews = (bookingId: string) =>
+    testSql<{ body: string }[]>`select body from notifications where booking_id = ${bookingId} and type = 'payment_review'`;
+
+  it("keeps the booking, flags only the extra payment and alerts the owner once", async () => {
+    const { bookingId, orderId, extraOrder } = await twoOrders();
+    expect((await recordPayment(payment(orderId))).outcome).toBe("confirmed");
+
+    const extra = payment(extraOrder);
+    // The customer's booking stands, so they see "confirmed", also when the same capture is reported again.
+    expect((await recordPayment(extra)).outcome).toBe("already_confirmed");
+    expect((await recordPayment(extra)).outcome).toBe("already_confirmed");
+
+    expect((await bookingStatus(bookingId)).status).toBe("confirmed");
+    expect((await paymentRow(orderId)).needs_review).toBe(false);
+    expect(await paymentRow(extraOrder)).toMatchObject({ status: "captured", needs_review: true });
+    const alerts = await reviews(bookingId);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].body).toContain("paid twice");
+  });
+
+  it("still flags exactly one when both are captured at the same moment", async () => {
+    const { bookingId, orderId, extraOrder } = await twoOrders();
+    const outcomes = await Promise.all([recordPayment(payment(orderId)), recordPayment(payment(extraOrder))]);
+    expect(outcomes.map((o) => o.outcome).sort()).toEqual(["already_confirmed", "confirmed"]);
+    const flags = [(await paymentRow(orderId)).needs_review, (await paymentRow(extraOrder)).needs_review];
+    expect(flags.filter(Boolean)).toHaveLength(1);
+    expect(await reviews(bookingId)).toHaveLength(1);
+  });
+
+  it("flags it after a no-show too", async () => {
+    const { bookingId, orderId, extraOrder } = await twoOrders();
+    await recordPayment(payment(orderId));
+    await testSql`update bookings set status = 'no_show' where id = ${bookingId}`;
+    await recordPayment(payment(extraOrder));
+    expect((await reviews(bookingId))[0].body).toContain("paid twice");
+  });
+
+  it("doesn't capture the extra payment if it's only authorized, so no money is taken", async () => {
+    const { bookingId, orderId, extraOrder } = await twoOrders();
+    await recordPayment(payment(orderId));
+    const fetchMock = stubRazorpay({ body: payment(extraOrder, { status: "authorized" }) });
+    expect((await settlePayment("pay_any")).outcome).toBe("already_confirmed");
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the fetch only, no capture call
+    expect(await paymentRow(extraOrder)).toMatchObject({ status: "authorized", needs_review: false });
+    expect(await reviews(bookingId)).toHaveLength(0);
+  });
+});
+
 /* ---------- settlePayment (API fetch + capture) ---------- */
 
 describe("settlePayment", () => {
