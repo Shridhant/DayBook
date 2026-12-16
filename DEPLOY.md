@@ -295,7 +295,9 @@ What `deploy.sh` does instead:
 7. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
    and never deletes the live one or the one before it.
 
-Deploying the commit that's already live does nothing; `FORCE=1` rebuilds it anyway. Only one
+Deploying the commit that's already live does nothing; `FORCE=1 bash ~/daybook/deploy/deploy.sh demo`
+rebuilds it anyway (e.g. to show reloaded sample data straight away). Don't `git pull` in `~/daybook`:
+it changes the files but not the running site, and the deploy gets the latest code itself. Only one
 deploy runs at a time on the server; if one was killed halfway, remove `~/.daybook-deploying`.
 
 **First run of the demo on a server set up the old way** (`~/daybook` is a plain checkout): get the script

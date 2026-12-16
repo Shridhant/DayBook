@@ -168,10 +168,10 @@ deploy() {
   git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" "$INCOMING"
   sha=$(git -C "$INCOMING" rev-parse --short HEAD)
   [ -f "$INCOMING/salons/$SALON/site.ts" ] || die "$BRANCH has no salons/$SALON/site.ts. Push the salon's folder first (npm run salon:new)."
-  # The adopted checkout never went through the checks (its build may be the broken one), so it
+  # The folder's name says which commit was built. Its git HEAD doesn't: a `git pull` in there moves
+  # it without building anything. The demo's adopted first checkout ("…-first") never matches, so it
   # always gets a fresh build.
-  if [ -n "$live" ] && [ "$(basename "$live")" != "$FIRST" ] && [ -z "${FORCE:-}" ] &&
-    [ "$sha" = "$(git -C "$live" rev-parse --short HEAD 2>/dev/null || true)" ]; then
+  if [ -n "$live" ] && [ -z "${FORCE:-}" ] && [ "${live##*-}" = "$sha" ]; then
     log "$SALON is already on $sha. (FORCE=1 to rebuild it anyway.)"
     return
   fi
