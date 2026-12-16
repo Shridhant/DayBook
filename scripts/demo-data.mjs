@@ -1,7 +1,7 @@
 // Fills the demo database with realistic activity: about six months of history (so Reports show
 // growth, regulars, no-shows and lapsed clients, and every past visit has a bill paid by UPI, cash
 // or card) and two weeks ahead (calendar, bookings list, staff portal and notifications look like
-// a busy salon during a pitch).
+// a busy salon during a pitch), plus two months of attendance.
 //
 // Re-runnable: removes only what it created before (customers with phones 99999xxxxx, which no
 // real Indian number uses here) and never touches other bookings. Run `npm run db:seed` first for
@@ -22,6 +22,7 @@ console.log(`→ Writing demo data to ${new URL(url).hostname}`);
 
 const DAYS_BACK = 182;
 const DAYS_AHEAD = 14;
+const ATTENDANCE_DAYS = 60;
 const CUSTOMERS = 320;
 const PHONE_PREFIX = "99999";
 const IST_OFFSET_MS = 330 * 60_000;
@@ -488,6 +489,51 @@ try {
       for (let i = 0; i < list.length; i += 500) await tx`insert into ${tx(table)} ${tx(list.slice(i, i + 500))}`;
     }
 
+    // Two months of clock-ins up to now. Ones made by a real tap or correction are kept.
+    await tx`delete from attendance where in_by is null and out_by is null`;
+    await tx`delete from attendance_rota`;
+    const planned = await tx`
+      select sh.staff_id, to_char(d, 'YYYY-MM-DD') as date, min(sh.starts_at)::text as starts_at, max(sh.ends_at)::text as ends_at,
+             (array_agg(sh.location_id order by sh.starts_at))[1] as location_id,
+             exists (select 1 from attendance a where a.staff_id = sh.staff_id and a.date = d::date) as kept,
+             exists (select 1 from staff_leave l where l.staff_id = sh.staff_id and l.status = 'approved'
+                     and l.starts_at < (d::date + max(sh.ends_at)) at time zone 'Asia/Kolkata'
+                     and l.ends_at > (d::date + min(sh.starts_at)) at time zone 'Asia/Kolkata') as on_leave
+      from generate_series(${addDays(todayIst, -ATTENDANCE_DAYS)}::date, ${todayIst}::date, interval '1 day') d
+      cross join lateral staff_shifts_on(d::date) sh join staff st on st.id = sh.staff_id and st.active
+      where not exists (select 1 from salon_closures c where c.date = d::date and (c.location_id is null or c.location_id = sh.location_id))
+      group by sh.staff_id, d`;
+    const rota = planned.filter((p) => p.date < todayIst).map(({ staff_id, date, starts_at, ends_at }) => ({ staff_id, date, starts_at, ends_at }));
+    for (let i = 0; i < rota.length; i += 500) await tx`insert into attendance_rota ${tx(rota.slice(i, i + 500))}`;
+    await tx`update settings set attendance_recorded_to = ${todayIst}::date - 1`;
+
+    const visited = new Set(rows.bookings.map((b) => `${b.staff_id} ${new Date(b.starts_at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)}`));
+    const clockIns = [];
+    for (const p of planned) {
+      if (p.kept || p.on_leave || (!visited.has(`${p.staff_id} ${p.date}`) && chance(0.3))) continue;
+      const late = chance(0.12) ? 12 + Math.floor(random() * 35) : Math.floor(random() * 16) - 10;
+      const inAt = istInstant(p.date, toMinutes(p.starts_at) + late);
+      const outAt = istInstant(p.date, Math.min(1439, toMinutes(p.ends_at) + Math.floor(random() * 20) - 2));
+      if (inAt > now) continue;
+      const desk = chance(0.04);
+      const away = !desk && chance(0.02);
+      const left = outAt <= now && !chance(0.02); // a few forget to clock out
+      clockIns.push({
+        staff_id: p.staff_id,
+        date: p.date,
+        location_id: p.location_id,
+        in_at: inAt,
+        in_via: desk ? "desk" : "self",
+        in_place: desk ? null : away ? "away" : "near",
+        in_distance_m: desk ? null : away ? 900 + Math.floor(random() * 4000) : Math.floor(random() * 90),
+        out_at: left ? outAt : null,
+        out_via: left ? "self" : null,
+        out_place: left ? "near" : null,
+        out_distance_m: left ? Math.floor(random() * 90) : null,
+      });
+    }
+    for (let i = 0; i < clockIns.length; i += 500) await tx`insert into attendance ${tx(clockIns.slice(i, i + 500))}`;
+
     // A few recent "new booking" alerts so the bell has something to show.
     for (const r of recentOnline.slice(-5)) {
       await tx`
@@ -496,7 +542,7 @@ try {
                 ${r.id}, ${`demo:confirmed:${r.id}`}, ${r.createdAt})`;
     }
 
-    console.log(`✓ Demo data: ${created} bookings over ${DAYS_BACK + DAYS_AHEAD + 1} days, ${bills.bills.length} bills, ${CUSTOMERS} customers, leave and alerts.`);
+    console.log(`✓ Demo data: ${created} bookings over ${DAYS_BACK + DAYS_AHEAD + 1} days, ${bills.bills.length} bills, ${CUSTOMERS} customers, leave, ${clockIns.length} clock-ins and alerts.`);
   });
 } finally {
   await sql.end();

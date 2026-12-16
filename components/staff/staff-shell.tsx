@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, CalendarOff, type LucideIcon } from "lucide-react";
+import { CalendarDays, CalendarOff, Clock, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -9,10 +9,12 @@ import { SignOutButton } from "@/components/admin/sign-out-button";
 import { ThemeToggle } from "@/components/admin/theme";
 import { Avatar } from "@/components/ui/avatar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { site } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 const TABS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/staff", label: "Schedule", icon: CalendarDays },
+  ...(site.features.attendance ? [{ href: "/staff/attendance", label: "Attendance", icon: Clock }] : []),
   { href: "/staff/leave", label: "Leave", icon: CalendarOff },
 ];
 
@@ -62,7 +64,7 @@ export function StaffShell({ name, brand, children }: { name: string; brand: str
 
         <nav
           aria-label="Staff portal"
-          className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
         >
           {TABS.map((t) => (
             <Link

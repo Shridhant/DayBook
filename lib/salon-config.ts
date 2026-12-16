@@ -30,6 +30,8 @@ export type SalonLogo = {
 export type SalonFeatures = {
   /** The sales demo's "demo, test payments" strip and hints (lib/demo.ts). Never for a real salon. */
   demoMode: boolean;
+  /** Artists and the front desk clock in and out, with a location check (AGENTS.md §7 "Attendance"). */
+  attendance: boolean;
 };
 
 export type SalonConfig = {

@@ -1,10 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import { STAFF_ROLES } from "@/lib/auth-schema";
+import { isInIndia, PERSON_KINDS } from "@/lib/attendance";
 import { COUNTER_METHODS, GST_MODES, GSTIN_PATTERN } from "@/lib/billing";
 import { STAFF_ACTIONS } from "@/lib/booking-status";
 import { TIPS_PAYOUTS } from "@/lib/drawer";
-import { isDateKey } from "@/lib/time";
+import { isDateKey, timeToMinutes } from "@/lib/time";
 import { rupeesSchema } from "./http";
 
 /** Request bodies for admin routes (AGENTS.md §9: zod at every trust boundary). */
@@ -233,6 +234,25 @@ export const pauseSchema = z.object({
   ]),
 });
 export const travelSchema = z.object({ minutes: z.number().int().min(0).max(180).multipleOf(5, "Use 5-minute steps") });
+
+/* ---------- Attendance ---------- */
+
+const person = z.object({ kind: z.enum(PERSON_KINDS), id: z.uuid() });
+const clockAction = z.enum(["in", "out"]);
+const clockTime = z.string().regex(/^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/, "Use HH:MM").transform(timeToMinutes);
+const stretch = { in: clockTime, out: clockTime.nullable() };
+export const clockSchema = z.object({
+  action: clockAction,
+  /** null: the phone gave no location, or nothing to compare it with. */
+  fix: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0).max(1e7) }).nullable(),
+});
+export const clockForSchema = z.object({ person, action: clockAction, locationId: z.uuid("Choose a studio") });
+export const stretchAddSchema = z.object({ person, date: dateKey, locationId: z.uuid("Choose a studio"), ...stretch });
+export const stretchEditSchema = z.object(stretch);
+export const attendanceSettingsSchema = z.object({ radiusM: z.number().int().min(50).max(2000), lateMin: z.number().int().min(0).max(120) });
+export const studioPinSchema = z.object({
+  pin: z.object({ lat: z.number(), lng: z.number() }).refine(isInIndia, "That isn't in India. Check the two numbers aren't swapped.").nullable(),
+});
 
 export const billingSettingsSchema = z.object({
   gstMode: z.enum(GST_MODES),

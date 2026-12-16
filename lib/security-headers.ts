@@ -42,7 +42,7 @@ export function securityHeaders({ dev }: Options): { key: string; value: string 
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     // Razorpay opens bank/3-D Secure pages in pop-ups that must be able to report back.
     { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
-    { key: "Permissions-Policy", value: 'camera=(), microphone=(), geolocation=(), payment=(self "https://api.razorpay.com")' },
+    { key: "Permissions-Policy", value: 'camera=(), microphone=(), geolocation=(self), payment=(self "https://api.razorpay.com")' },
     // Browsers only honour HSTS over HTTPS; Caddy serves the site over HTTPS in production.
     ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }]),
   ];

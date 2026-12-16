@@ -55,7 +55,7 @@ export const salon: SalonConfig = {
   googleRating: null,
   googleReviewCount: null,
   googleReviewsUrl: "",
-  features: { demoMode: false },
+  features: { demoMode: false, attendance: false },
 };
 `,
 );

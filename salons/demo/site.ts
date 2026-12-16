@@ -22,5 +22,5 @@ export const salon: SalonConfig = {
   googleRating: null,
   googleReviewCount: null,
   googleReviewsUrl: "",
-  features: { demoMode: true },
+  features: { demoMode: true, attendance: true },
 };

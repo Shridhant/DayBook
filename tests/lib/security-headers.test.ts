@@ -40,6 +40,12 @@ describe("security headers", () => {
     expect(keys(true)).not.toContain("Strict-Transport-Security");
   });
 
+  it("allows this site's own clock-in to ask for the location, and nothing more", () => {
+    const value = securityHeaders({ dev: false }).find((h) => h.key === "Permissions-Policy")?.value;
+    expect(value).toContain("geolocation=(self)");
+    expect(value).toContain("camera=()");
+  });
+
   it("keeps pop-ups working for Razorpay's bank pages", () => {
     expect(securityHeaders({ dev: false }).find((h) => h.key === "Cross-Origin-Opener-Policy")?.value).toBe("same-origin-allow-popups");
   });

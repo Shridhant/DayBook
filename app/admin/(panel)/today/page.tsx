@@ -9,6 +9,8 @@ import { FollowStudio } from "@/components/admin/location-switcher";
 import { PauseBanner, PauseButton } from "@/components/admin/pause-bookings";
 import { StudioSetupCard } from "@/components/admin/studio-setup";
 import { WeekStrip } from "@/components/admin/week-strip";
+import { ClockCard } from "@/components/attendance/clock-card";
+import { TeamStrip } from "@/components/attendance/team-today";
 import { Button } from "@/components/ui/button";
 import { Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
@@ -16,6 +18,7 @@ import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { bookingLocation, getDaySchedule } from "@/server/admin/bookings";
 import { getAdminScope, getStudioSetup } from "@/server/admin/locations";
+import { ATTENDANCE_ON, getOwnAttendance, getTeamToday } from "@/server/attendance";
 
 export const metadata: Metadata = { title: "Calendar" };
 
@@ -29,7 +32,13 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
   // at whichever studio it belongs to; ?studio=<id> opens that studio (an artist's day there).
   const linked = scope.options.length > 1 && z.uuid().safeParse(rawBooking).success ? await bookingLocation(String(rawBooking)) : null;
   const studio = scope.options.find((l) => l.id === (linked ?? rawStudio)) ?? scope.current;
-  const [schedule, setup] = await Promise.all([getDaySchedule(date, studio.id), studio.active ? null : getStudioSetup(studio.id)]);
+  const attendance = ATTENDANCE_ON && date === today;
+  const [schedule, setup, team, own] = await Promise.all([
+    getDaySchedule(date, studio.id),
+    studio.active ? null : getStudioSetup(studio.id),
+    attendance && studio.active ? getTeamToday(studio.id, { showPlaces: false }) : null,
+    attendance && user.role === "receptionist" ? getOwnAttendance(user) : null,
+  ]);
   const openStudios = scope.options.filter((l) => l.active);
   const openId = typeof rawBooking === "string" && schedule.bookings.some((b) => b.id === rawBooking) ? rawBooking : null;
 
@@ -62,6 +71,12 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
         {studio.id !== scope.current.id && <FollowStudio locationId={studio.id} />}
         <PauseBanner studios={openStudios} several={scope.several} today={today} />
         {setup && <StudioSetupCard studio={studio} setup={setup} canEdit={user.role === "owner"} />}
+        {own && !own.open && !own.finished && (
+          <div className="mb-5">
+            <ClockCard own={own} />
+          </div>
+        )}
+        {team && <TeamStrip team={team} locationId={studio.id} />}
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat
             icon={CalendarCheck}

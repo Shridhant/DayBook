@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { DayNav } from "@/components/admin/day-nav";
+import { ClockCard } from "@/components/attendance/clock-card";
 import { StaffDayView } from "@/components/staff/staff-day";
 import { site } from "@/lib/site";
 import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requireStaffPageUser } from "@/server/admin/auth";
+import { ATTENDANCE_ON, getOwnAttendance } from "@/server/attendance";
 import { getStaffDay } from "@/server/staff-portal";
 
 // The layout template only applies to child segments, so this page sets its full title.
@@ -14,7 +16,7 @@ export default async function StaffSchedulePage({ searchParams }: PageProps<"/st
   const { date: raw } = await searchParams;
   const today = istToday();
   const date = typeof raw === "string" && isDateKey(raw) ? raw : today;
-  const day = await getStaffDay(user.staffId, date);
+  const [day, own] = await Promise.all([getStaffDay(user.staffId, date), ATTENDANCE_ON && date === today ? getOwnAttendance(user) : null]);
 
   return (
     <>
@@ -25,6 +27,11 @@ export default async function StaffSchedulePage({ searchParams }: PageProps<"/st
         </div>
         <DayNav date={date} today={today} basePath="/staff" />
       </div>
+      {own && (
+        <div className="mb-4">
+          <ClockCard own={own} />
+        </div>
+      )}
       <StaffDayView key={date} day={day} />
     </>
   );

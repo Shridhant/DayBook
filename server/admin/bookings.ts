@@ -191,7 +191,8 @@ export type DaySchedule = {
 /**
  * Changes whenever the day's calendar would: a booking added, moved, paid, marked or lapsed, a
  * payment or refund anywhere (the "collected today" figure), a bill closed or voided, leave
- * approved or withdrawn, an artist's hours changed for one date, or online booking paused.
+ * approved or withdrawn, an artist's hours changed for one date, online booking paused, or someone
+ * clocking in or becoming late.
  * Cheap enough to poll every few seconds from each open calendar.
  */
 export async function getScheduleVersion(date: DateKey, locationId: string): Promise<string> {
@@ -205,7 +206,11 @@ export async function getScheduleVersion(date: DateKey, locationId: string): Pro
       (select concat_ws(':', count(*), max(updated_at)) from bills),
       (select concat_ws(':', count(*), max(updated_at)) from staff_leave),
       (select concat_ws(':', count(*), max(updated_at)) from staff_day_hours),
-      (select string_agg(concat_ws(':', id, online_paused, online_paused_until), ',' order by id) from locations)
+      (select string_agg(concat_ws(':', id, online_paused, online_paused_until), ',' order by id) from locations),
+      (select concat_ws(':', count(*), max(updated_at)) from attendance where date = ${date}),
+      -- Shifts past their allowed minutes: someone becomes late without anything being saved.
+      (select count(*) from staff_shifts_on(${date}::date) sh, settings s
+       where (${date}::date + sh.starts_at) at time zone 'Asia/Kolkata' + make_interval(mins => s.attendance_late_min) < now())
     )) as version`;
   return version;
 }

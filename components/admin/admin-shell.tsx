@@ -6,6 +6,7 @@ import {
   CalendarOff,
   ChartColumn,
   ChevronsUpDown,
+  Clock,
   Contact,
   ExternalLink,
   Images,
@@ -39,6 +40,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } fr
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { SIDEBAR_EVENT, SIDEBAR_KEY } from "@/lib/admin-theme";
 import { PILL_SPRING } from "@/lib/motion";
+import { site } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import type { AdminScope } from "@/server/admin/locations";
 import { CommandPaletteProvider, useCommandPalette, useSearchShortcut } from "./command-palette";
@@ -79,6 +81,7 @@ const SECTIONS: { title: string | null; items: NavItem[] }[] = [
     title: "Salon",
     items: [
       { href: "/admin/staff", label: "Artists", icon: Users },
+      ...(site.features.attendance ? [{ href: "/admin/attendance", label: "Attendance", icon: Clock }] : []),
       { href: "/admin/services", label: "Services & prices", icon: Scissors, ownerOnly: true },
       { href: "/admin/closures", label: "Closures", icon: CalendarOff },
       { href: "/admin/settings", label: "Settings", icon: Settings, ownerOnly: true },

@@ -102,6 +102,7 @@ components/ui/         design-system components (see /kit in dev for every compo
 components/site/       landing-page sections
 components/booking/    customer booking flow
 components/admin/      admin shell, calendar, booking panel, forms
+components/attendance/ clock in/out, who's in today, the month (admin and staff portal)
 components/            other shared UI (no data fetching, no secrets)
 server/                domain logic, server-only (availability, pricing, bookings, payments)
 lib/                   small utilities: db.ts, env.ts, time.ts (IST), money.ts, razorpay.ts, auth.ts
@@ -152,10 +153,11 @@ Every file in `server/` and `lib/db.ts`, `lib/razorpay.ts`, `lib/auth.ts` must s
 
 ```
 settings          booking_amount_type (fixed|percent), booking_amount_value, cancel_window_hours,
-                  slot_interval_min, booking_window_days, lead_time_min, hold_minutes, studio_travel_min
+                  slot_interval_min, booking_window_days, lead_time_min, hold_minutes, studio_travel_min,
+                  attendance_radius_m, attendance_late_min, attendance_recorded_to?
 locations         id, name, slug, address?, phone?, whatsapp?, maps_url?, gstin?, billing_address?,
                   invoice_prefix?, cash_float_paise?, active, sort_order  (blank = the salon's own),
-                  online_paused, online_paused_until?
+                  online_paused, online_paused_until?, latitude?, longitude? (attendance pin)
 service_location_prices  service_id, location_id, price_paise  (no row = the menu price)
 services          id, name, category, description, price_paise, duration_min,
                   booking_amount_override_paise?, active, sort_order
@@ -166,6 +168,8 @@ staff_shifts      staff_id, location_id, weekday (0=Sun), start_time, end_time
 staff_day_hours   staff_id, date  (that date ignores the weekly shifts and uses staff_day_shifts; none = not working)
 staff_day_shifts  staff_id, date, location_id, starts_at, ends_at
 staff_leave       staff_id, start_at, end_at, reason, status (requested|approved|rejected)
+attendance        staff_id? | user_id? (exactly one), date, location_id, in_at, out_at?, in/out: via, by, place?, distance_m?
+attendance_rota   staff_id, date, starts_at, ends_at  (what was planned, saved once the day is over)
 salon_closures    date, location_id? (NULL = every studio), reason
 customers         id, name, phone (unique, normalised 10-digit Indian), email?
 bookings          id, code (short human ref), customer_id, staff_id, location_id, start_at, end_at,
@@ -232,6 +236,15 @@ users / sessions  managed by Better Auth; app role on user: owner | receptionist
 ### One date's own hours
 *(Decided by the owner, 2026-12-16.)* Artist page → **Changed days** (owner and front desk; the usual week stays owner-only): an extra day, different times, or filling in at another studio, from today up to a year ahead. Undoing it puts the usual week back. Both show the bookings that would fall outside first. Changing the usual week never touches these dates. A front desk login kept to one studio changes only that studio's hours.
 
+### Attendance (`server/attendance.ts`, rules in `lib/attendance.ts`)
+*(Decided by the owner, 2026-12-16.)* Switched on per salon with `features.attendance`. UI words are **Clock in / Clock out** ("Check out" means billing). It never changes a booking or availability.
+- **Who:** artists (by `staff_id`, so they need no login) on `/staff`, and the front desk (by `user_id`) on the calendar and `/admin/attendance`. The owner isn't tracked. The front desk has no planned shifts, so only days and hours are counted for them, never late or absent.
+- **Location is a hint, not proof.** The phone's position is read once, on the tap, and compared with the studios' map pins (`locations.latitude/longitude`, Settings → Attendance). Only the verdict (`near | away | unsure | off | unset`) and the distance are saved, **never coordinates**. Nobody is blocked, and the person is told whatever the owner will see. Colleagues never see it: `getTeamToday` drops it unless `showPlaces`. `Permissions-Policy` allows `geolocation=(self)` for this.
+- **Late** = more than `attendance_late_min` (10) after the day's first start; approved leave over the start moves it. Distance allowed: `attendance_radius_m` (150).
+- **A working day** runs to 4 am (`clockDay`), so closing after midnight still counts for the evening before. A forgotten clock-out adds no hours until the owner fills it in.
+- **Who may do what:** own tap = self; the front desk marks others at their studio right now (not themselves) and sees today plus their own month; the owner corrects any day and gets the month and its CSV; artists see their own month. Every time shows who set it if it wasn't their own tap (`in_via`/`out_via`).
+- **Planned hours are saved per finished day** (`attendance_rota`, filled by `recordRota` from the every-minute job, or when a month is opened), because `staff_shifts` only knows the current week: changing it must not rewrite who was late last month. Counting starts the day attendance was first used.
+
 ### Double-booking protection
 - Enforced by the **database**, not just the app: `btree_gist` + an `EXCLUDE USING gist (staff_id WITH =, tstzrange(start_at, end_at, '[)') WITH &&)` constraint on active bookings.
 - Expired holds are flipped to `expired` inside the same transaction before inserting a new hold. Treat a constraint violation as "slot just taken" and return a friendly 409.
@@ -255,6 +268,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 | Email outbox | `email_outbox.status` | `server/email.ts`: pending → sending → sent; a failure goes back to pending with backoff, then failed after `MAX_ATTEMPTS`; older than a day → expired; stuck in sending for 10 min → pending | `tests/server/notifications.test.ts` |
 | Leave | `staff_leave.status` | requested → approved or rejected (front desk, `server/admin/staff-admin.ts`); a technician may withdraw (delete) only while requested | `tests/server/staff-portal.test.ts` |
 | Bill | `bills.status` | `lib/billing.ts`: closed → void (owner, with a reason); both final. One closed bill per booking; a billed booking can't be reopened (admin or staff) until its bill is voided | `tests/lib/billing.test.ts`, `tests/server/billing.test.ts` |
+| Attendance | `attendance` (one row per stretch of work) | `lib/attendance.ts` / `server/attendance.ts`: in → out; one open stretch per person and day (unique index), several finished ones. The owner can correct or remove any; the front desk only marks right now | `tests/lib/attendance.test.ts`, `tests/server/attendance.test.ts` |
 | Day close | `day_closes` (one row per date and studio) | `server/money.ts` / `lib/drawer.ts`: not counted → counted; counting again replaces the count (front desk: today only; owner: any past day) | `tests/lib/drawer.test.ts`, `tests/server/money.test.ts` |
 | Booking flow (client) | `step` (`ALL_STEPS`) in `components/booking/booking-flow.tsx` | studio (only with several) → services → artist → time → details → pay. Steps only go back through the progress bar; changing the studio drops services it doesn't offer; any change before paying clears the hold (`clearFrom`); `outcome` replaces the flow with the confirmation | none (Playwright later) |
 

@@ -1,12 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
+import { ATTENDANCE_ON, recordRota } from "@/server/attendance";
 import { processEmailOutbox } from "@/server/email";
 import { pruneRateLimits } from "@/server/rate-limit";
 import { queueDueReminders } from "@/server/reminders";
 
 /**
- * GET /api/cron/email — queues due appointment reminders, sends/retries queued emails and prunes
- * old rate-limit rows. Run every minute:
+ * GET /api/cron/email — queues due appointment reminders, sends/retries queued emails, prunes old
+ * rate-limit rows and saves yesterday's planned hours for attendance. Run every minute:
  *   * * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://yoursalon.in/api/cron/email
  * Disabled (404) until CRON_SECRET is set.
  */
@@ -23,5 +24,6 @@ export async function GET(request: Request) {
   const reminders = await queueDueReminders();
   const result = await processEmailOutbox({ limit: 50 });
   await pruneRateLimits();
+  if (ATTENDANCE_ON) await recordRota();
   return Response.json({ ...result, reminders }, { headers: { "Cache-Control": "no-store" } });
 }
