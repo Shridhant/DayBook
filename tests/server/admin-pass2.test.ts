@@ -10,7 +10,7 @@ import { addClosure, deleteClosure } from "@/server/admin/settings-admin";
 import { addLeave, createStaff, getStaffDetail, setStaffShifts, updateStaffProfile } from "@/server/admin/staff-admin";
 import { createTeamMember, listTeam, resetTeamPassword, updateTeamMember } from "@/server/admin/team";
 import { deleteUpload, readUpload, saveImage, saveVideo, uploadContentType } from "@/server/uploads";
-import { testSql } from "../helpers/test-db";
+import { MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /** Admin pass 2 against the TEST database (today+8 / +9 so other test files never collide). */
 
@@ -60,23 +60,23 @@ describe("staff", () => {
   });
 
   it("previews bookings that new shifts would strand, and saves only when forced", async () => {
-    await setStaffShifts(ids.staffA, [{ weekday: weekdayOf(DATE), start: "11:00", end: "20:00" }], false);
+    await setStaffShifts(ids.staffA, [{ locationId: MAIN_STUDIO, weekday: weekdayOf(DATE), start: "11:00", end: "20:00" }], false);
     const bookingId = await book(ids.staffA, DATE, "18:00", "19:00");
 
-    const preview = await setStaffShifts(ids.staffA, [{ weekday: weekdayOf(DATE), start: "11:00", end: "15:00" }], false);
+    const preview = await setStaffShifts(ids.staffA, [{ locationId: MAIN_STUDIO, weekday: weekdayOf(DATE), start: "11:00", end: "15:00" }], false);
     expect(preview).toMatchObject({ saved: false, clashes: [{ id: bookingId }] });
     const [{ count: before }] = await testSql<{ count: number }[]>`
       select count(*)::int as count from staff_shifts where staff_id = ${ids.staffA} and ends_at = '20:00'`;
     expect(before).toBe(1);
 
-    const forced = await setStaffShifts(ids.staffA, [{ weekday: weekdayOf(DATE), start: "11:00", end: "15:00" }], true);
+    const forced = await setStaffShifts(ids.staffA, [{ locationId: MAIN_STUDIO, weekday: weekdayOf(DATE), start: "11:00", end: "15:00" }], true);
     expect(forced.saved).toBe(true);
-    await setStaffShifts(ids.staffA, [{ weekday: weekdayOf(DATE), start: "11:00", end: "20:00" }], true);
+    await setStaffShifts(ids.staffA, [{ locationId: MAIN_STUDIO, weekday: weekdayOf(DATE), start: "11:00", end: "20:00" }], true);
   });
 
   it("rejects overlapping shifts", async () => {
     await expect(
-      setStaffShifts(ids.staffA, [{ weekday: 1, start: "11:00", end: "15:00" }, { weekday: 1, start: "14:00", end: "18:00" }], true),
+      setStaffShifts(ids.staffA, [{ locationId: MAIN_STUDIO, weekday: 1, start: "11:00", end: "15:00" }, { locationId: MAIN_STUDIO, weekday: 1, start: "14:00", end: "18:00" }], true),
     ).rejects.toMatchObject({ status: 400, message: "Shifts on Monday overlap." });
   });
 
@@ -119,6 +119,7 @@ describe("services", () => {
       categoryId: ids.cat,
       name: `${tag} Chrome`,
       pricePaise: 90000,
+      locationPrices: [],
       priceIsFrom: false,
       durationMin: 45,
       bookingAmountOverridePaise: null,
@@ -184,10 +185,10 @@ describe("services", () => {
 
 describe("closures", () => {
   it("previews bookings on the day before closing", async () => {
-    const preview = await addClosure(DATE, `${tag} Diwali`, false);
+    const preview = await addClosure({ date: DATE, reason: `${tag} Diwali`, locationId: null }, false);
     expect(preview.saved).toBe(false);
     expect(preview.clashes.length).toBeGreaterThan(0);
-    const saved = await addClosure(DATE, `${tag} Diwali`, true);
+    const saved = await addClosure({ date: DATE, reason: `${tag} Diwali`, locationId: null }, true);
     expect(saved.saved).toBe(true);
     const [row] = await testSql<{ id: string }[]>`select id from salon_closures where date = ${DATE}`;
     await deleteClosure(row.id);

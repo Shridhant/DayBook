@@ -3,7 +3,7 @@ import { sql } from "@/lib/db";
 import { AdminError } from "@/server/admin/http";
 import { closeBill, updateBillingSettings, voidBill, type CheckoutInput } from "@/server/billing";
 import { closeDay, getDayMoney, getGstSummary, getTipsOwed, listBills, payTips, updateMoneySettings } from "@/server/money";
-import { testSql } from "../helpers/test-db";
+import { MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /**
  * Money at the counter against the TEST database, on a day of its own (Tue 10 May 2022, IST), so no
@@ -114,7 +114,7 @@ afterAll(async () => {
 
 describe("end of day", () => {
   it("adds up the day's bills by method, leaves out void ones, and works out the drawer", async () => {
-    const day = await getDayMoney(DAY, NOW);
+    const day = await getDayMoney(MAIN_STUDIO, DAY, NOW);
     expect(day.bills.map((b) => b.customerName)).toEqual(["Uma Upi", "Mona Cash"]);
     expect(day.voided.map((b) => b.voidReason)).toEqual(["Wrong artist"]);
     expect(day.taken).toEqual({ online: 30000, upi: 70000, cash: 110000, card: 0 });
@@ -131,14 +131,14 @@ describe("end of day", () => {
   });
 
   it("closes the day: the front desk only today, a difference needs a note, closing again replaces it", async () => {
-    await rejects(closeDay({ date: "2022-05-09", countedPaise: 0, note: null, user: desk }, NOW), "forbidden");
-    await rejects(closeDay({ date: "2022-05-11", countedPaise: 0, note: null, user: owner }, NOW), "invalid_request");
-    await rejects(closeDay({ date: DAY, countedPaise: 299000, note: null, user: desk }, NOW), "invalid_request");
+    await rejects(closeDay({ locationId: MAIN_STUDIO, date: "2022-05-09", countedPaise: 0, note: null, user: desk }, NOW), "forbidden");
+    await rejects(closeDay({ locationId: MAIN_STUDIO, date: "2022-05-11", countedPaise: 0, note: null, user: owner }, NOW), "invalid_request");
+    await rejects(closeDay({ locationId: MAIN_STUDIO, date: DAY, countedPaise: 299000, note: null, user: desk }, NOW), "invalid_request");
 
-    const short = await closeDay({ date: DAY, countedPaise: 299000, note: "₹10 note missing", user: desk }, NOW);
+    const short = await closeDay({ locationId: MAIN_STUDIO, date: DAY, countedPaise: 299000, note: "₹10 note missing", user: desk }, NOW);
     expect(short).toMatchObject({ expectedPaise: 300000, countedPaise: 299000, overShortPaise: -1000, note: "₹10 note missing", closedByName: "Desk" });
 
-    const recount = await closeDay({ date: DAY, countedPaise: 300000, note: null, user: owner }, NOW);
+    const recount = await closeDay({ locationId: MAIN_STUDIO, date: DAY, countedPaise: 300000, note: null, user: owner }, NOW);
     expect(recount).toMatchObject({ overShortPaise: 0, note: null, closedByName: "Owner" });
     const [{ count }] = await testSql<{ count: number }[]>`select count(*)::int from day_closes where date = ${DAY}`;
     expect(count).toBe(1);
@@ -149,7 +149,7 @@ describe("tips paid later", () => {
   it("keeps tips in the drawer and adds up what each artist is owed until paid", async () => {
     await updateMoneySettings({ tipsPayout: "later", cashFloatPaise: 200000 });
     try {
-      const day = await getDayMoney(DAY, NOW);
+      const day = await getDayMoney(MAIN_STUDIO, DAY, NOW);
       expect(day.drawer).toMatchObject({ tipsPaidOutPaise: 0, expectedPaise: 310000 });
 
       const owed = (await getTipsOwed(NOW)).find((t) => t.staffId === ids.a);
@@ -167,16 +167,16 @@ describe("tips paid later", () => {
 
 describe("bills and GST", () => {
   it("lists bills with filters and totals that leave out void bills", async () => {
-    const all = await listBills({ from: DAY, to: DAY, status: null, method: null, q: null }, 1);
+    const all = await listBills({ from: DAY, to: DAY, locationId: null, status: null, method: null, q: null }, 1);
     expect(all.total).toBe(3);
     expect(all.totals).toMatchObject({ bills: 2, voided: 1, totalPaise: 200000, tipsPaise: 10000 });
     expect(all.rows[0].customerName).toBe("Mona Cash"); // newest first
 
-    const cash = await listBills({ from: DAY, to: DAY, status: "closed", method: "cash", q: null }, 1);
+    const cash = await listBills({ from: DAY, to: DAY, locationId: null, status: "closed", method: "cash", q: null }, 1);
     expect(cash.rows.map((b) => b.customerName)).toEqual(["Mona Cash"]);
-    const search = await listBills({ from: DAY, to: DAY, status: null, method: null, q: "uma" }, 1);
+    const search = await listBills({ from: DAY, to: DAY, locationId: null, status: null, method: null, q: "uma" }, 1);
     expect(search.rows.map((b) => b.customerName)).toEqual(["Uma Upi"]);
-    const phone = await listBills({ from: DAY, to: DAY, status: "void", method: null, q: PHONES[0].slice(-5) }, 1);
+    const phone = await listBills({ from: DAY, to: DAY, locationId: null, status: "void", method: null, q: PHONES[0].slice(-5) }, 1);
     expect(phone.rows.map((b) => b.status)).toEqual(["void"]);
   });
 
@@ -185,9 +185,9 @@ describe("bills and GST", () => {
     expect(months.map((m) => m.month)[0]).toBe("2022-04");
     const may = months.find((m) => m.month === "2022-05");
     expect(may).toMatchObject({ bills: 2, totalPaise: 200000 });
-    expect(may?.voidNumbers).toHaveLength(1);
-    expect(may?.firstNumber).toMatch(/^MNY\/2223\/\d{4}$/);
-    expect(may?.voidNumbers[0]).toBe(may?.firstNumber);
+    expect(may?.series[0].voidNumbers).toHaveLength(1);
+    expect(may?.series[0].firstNumber).toMatch(/^MNY\/2223\/\d{4}$/);
+    expect(may?.series[0].voidNumbers[0]).toBe(may?.series[0].firstNumber);
     expect((may?.cgstPaise ?? 0) + (may?.sgstPaise ?? 0) + (may?.taxablePaise ?? 0)).toBe(200000);
   });
 });

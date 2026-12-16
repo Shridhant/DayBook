@@ -18,6 +18,7 @@ import {
   type BookingSummary,
   type EmailContent,
 } from "./email-templates";
+import { getBookingPlace } from "./locations";
 import { manageUrl } from "./manage-link";
 
 /**
@@ -32,12 +33,12 @@ type Db = Sql | TransactionSql;
 async function loadSummary(db: Db, bookingId: string): Promise<BookingSummary | null> {
   const [row] = await db<
     {
-      id: string; code: string; source: BookingSummary["source"]; customer_name: string; customer_phone: string; customer_email: string | null;
+      id: string; location_id: string; code: string; source: BookingSummary["source"]; customer_name: string; customer_phone: string; customer_email: string | null;
       staff_name: string; starts_at: Date; ends_at: Date; total_paise: number; paid_paise: number; notes: string | null;
       items: { name: string; pricePaise: number }[] | null;
     }[]
   >`
-    select b.id, b.code, b.source, c.name as customer_name, c.phone as customer_phone, b.customer_email,
+    select b.id, b.location_id, b.code, b.source, c.name as customer_name, c.phone as customer_phone, b.customer_email,
            st.name as staff_name, b.starts_at, b.ends_at, b.total_paise, b.notes,
            coalesce((select sum(p.amount_paise - p.refunded_paise) from payments p
                      where p.booking_id = b.id and p.status = 'captured'), 0)::int as paid_paise,
@@ -48,6 +49,7 @@ async function loadSummary(db: Db, bookingId: string): Promise<BookingSummary | 
   if (!row) return null;
   return {
     id: row.id,
+    place: await getBookingPlace(db, row.location_id),
     code: row.code,
     source: row.source,
     customerName: row.customer_name,
@@ -62,6 +64,9 @@ async function loadSummary(db: Db, bookingId: string): Promise<BookingSummary | 
     notes: row.notes,
   };
 }
+
+/** " at Safdarjung" when the salon has several studios. */
+const atStudio = (b: BookingSummary) => (b.place.several ? ` at ${b.place.name}` : "");
 
 async function addNotification(db: Db, n: { type: string; title: string; body: string; bookingId: string; dedupeKey: string }) {
   await db`
@@ -86,7 +91,7 @@ export async function onBookingConfirmed(db: Db, bookingId: string): Promise<voi
   await addNotification(db, {
     type: "booking_confirmed",
     title: `New booking: ${b.customerName}`,
-    body: `${b.code} · ${b.items.map((i) => i.name).join(", ")} with ${b.staffName}`,
+    body: `${b.code} · ${b.items.map((i) => i.name).join(", ")} with ${b.staffName}${atStudio(b)}`,
     bookingId: b.id,
     dedupeKey: `booking_confirmed:${b.id}`,
   });
@@ -102,7 +107,6 @@ export async function onBookingConfirmed(db: Db, bookingId: string): Promise<voi
       to: b.customerEmail,
       dedupeKey: `customer_confirmed:${b.id}`,
       content: customerConfirmationEmail(b, site.name, {
-        address: site.address,
         cancelWindowHours: settings.cancel_window_hours,
         manageUrl: manageUrl(b.code, b.id),
       }),
@@ -115,11 +119,11 @@ export async function onBookingConfirmed(db: Db, bookingId: string): Promise<voi
 function bookingIcs(b: BookingSummary, sequence: number) {
   return buildIcs({
     uid: `${b.id}@daybook`,
-    title: `${site.name}: ${b.items.map((i) => i.name).join(", ")}`,
+    title: `${b.place.title}: ${b.items.map((i) => i.name).join(", ")}`,
     start: b.startsAt,
     end: b.endsAt,
     description: `Booking ${b.code} with ${b.staffName}. Manage it: ${manageUrl(b.code, b.id)}`,
-    location: site.address || undefined,
+    location: b.place.address || (b.place.several ? b.place.title : undefined),
     sequence,
   });
 }
@@ -152,7 +156,7 @@ export async function onBookingCancelled(db: Db, bookingId: string, byName: stri
   await addNotification(db, {
     type: "booking_cancelled",
     title: `Cancelled: ${b.customerName}`,
-    body: `${b.code} was cancelled by ${byName}.${moneyNote}`,
+    body: `${b.code}${atStudio(b)} was cancelled by ${byName}.${moneyNote}`,
     bookingId: b.id,
     dedupeKey: `booking_cancelled:${b.id}`,
   });
@@ -234,7 +238,7 @@ export async function onBookingRescheduled(
     await addNotification(db, {
       type: "booking_rescheduled",
       title: `Moved: ${b.customerName}`,
-      body: `${b.code}: ${fmt(previous.startsAt)} → ${fmt(b.startsAt)}, ${artist}`,
+      body: `${b.code}: ${fmt(previous.startsAt)} → ${fmt(b.startsAt)}, ${artist}${atStudio(b)}`,
       bookingId: b.id,
       dedupeKey: `booking_rescheduled:${b.id}:${sequence}`,
     });
@@ -243,7 +247,7 @@ export async function onBookingRescheduled(
     await queueEmail(db, {
       to: b.customerEmail,
       dedupeKey: `customer_rescheduled:${b.id}:${sequence}`,
-      content: customerRescheduledEmail(b, site.name, { address: site.address, manageUrl: manageUrl(b.code, b.id) }),
+      content: customerRescheduledEmail(b, site.name, { manageUrl: manageUrl(b.code, b.id) }),
       ics: bookingIcs(b, sequence),
     });
   }
@@ -274,8 +278,6 @@ export async function onReminderDue(db: Db, bookingId: string, now: Date): Promi
     to: b.customerEmail,
     dedupeKey: reminderKey(b.id, b.startsAt),
     content: customerReminderEmail(b, site.name, {
-      address: site.address,
-      mapsUrl: site.mapsUrl,
       manageUrl: manageUrl(b.code, b.id),
       dayLabel,
       changeNote,

@@ -73,8 +73,12 @@ export type BillFilters = {
   to: DateKey;
   status: (typeof BILL_STATUS_FILTERS)[number] | null;
   method: PaymentMethod | null;
+  /** One studio's bills; null = every studio. */
+  locationId: string | null;
   q: string | null;
 };
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Filters from a URL (the bills page and its CSV export): this month so far by default. */
 export function parseBillFilters(params: Record<string, string | undefined>, today: DateKey): BillFilters {
@@ -83,5 +87,12 @@ export function parseBillFilters(params: Record<string, string | undefined>, tod
   let to = isDateKey(params.to) ? params.to : today;
   if (from > to) [from, to] = [to, from];
   const q = params.q?.trim().slice(0, 60) || null;
-  return { from, to, status: pick(params.status, BILL_STATUS_FILTERS), method: pick(params.method, BILL_METHOD_FILTERS), q };
+  return {
+    from,
+    to,
+    status: pick(params.status, BILL_STATUS_FILTERS),
+    method: pick(params.method, BILL_METHOD_FILTERS),
+    locationId: params.studio && UUID.test(params.studio) ? params.studio : null,
+    q,
+  };
 }

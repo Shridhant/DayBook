@@ -4,6 +4,7 @@ import { DemoBanner } from "@/components/demo-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { site } from "@/lib/site";
 import { requirePageUser } from "@/server/admin/auth";
+import { getAdminScope } from "@/server/admin/locations";
 
 /**
  * Signed-in admin area. The session read happens inside <Suspense> (Next 16 Cache Components):
@@ -20,7 +21,7 @@ export default function PanelLayout({ children }: LayoutProps<"/admin">) {
 async function AdminGate({ children }: { children: React.ReactNode }) {
   const user = await requirePageUser();
   return (
-    <AdminShell user={{ name: user.name, email: user.email, role: user.role }} brand={site.name}>
+    <AdminShell user={{ name: user.name, email: user.email, role: user.role }} brand={site.name} scope={await getAdminScope(user)}>
       {children}
     </AdminShell>
   );

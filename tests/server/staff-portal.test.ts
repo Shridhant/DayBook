@@ -58,7 +58,7 @@ describe("technician schedule", () => {
   it("shows only the technician's own bookings, with their shift", async () => {
     const day = await getStaffDay(ids.a, DATE, at(DATE, "09:00"));
     expect(day.bookings.map((b) => b.id)).toEqual([ids.mine]);
-    expect(day.shifts).toEqual([{ start: 660, end: 1200 }]);
+    expect(day.shifts).toEqual([{ start: 660, end: 1200, studio: null }]);
     expect(day.bookings[0]).toMatchObject({ notes: "French tips", customer: { name: "Asha Portal" } });
   });
 

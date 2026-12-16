@@ -13,9 +13,21 @@ delete from staff;
 
 update settings set salon_name = 'Daybook', booking_amount_type = 'fixed', booking_amount_fixed_paise = 50000;
 
--- Open 11:00–20:00 every day (Asia/Kolkata).
-insert into opening_hours (weekday, opens_at, closes_at)
-select d, '11:00', '20:00' from generate_series(0, 6) as d;
+-- Two studios, so the demo shows picking one, prices and artists per studio, and the owner's switcher.
+-- Updated in place, not emptied: front desk logins may belong to one (users.location_id). Studios
+-- added by hand have just lost their hours and shifts above, so they're closed.
+update locations set active = false where slug not in ('safdarjung', 'majnu-ka-tilla');
+update locations set name = 'Safdarjung', slug = 'safdarjung', address = 'Safdarjung Enclave, New Delhi 110029', active = true, sort_order = 1
+where id = coalesce((select id from locations where slug = 'safdarjung'), default_location_id());
+insert into locations (name, slug, address, invoice_prefix, active, sort_order)
+values ('Majnu ka Tilla', 'majnu-ka-tilla', 'Majnu ka Tilla, New Delhi 110054', 'MKT', true, 2)
+on conflict (slug) do update set address = excluded.address, invoice_prefix = excluded.invoice_prefix, active = true, sort_order = 2;
+
+-- Open every day (Asia/Kolkata): Safdarjung 11:00–20:00, Majnu ka Tilla 12:00–21:00.
+insert into opening_hours (location_id, weekday, opens_at, closes_at)
+select l.id, d, h.opens_at::time, h.closes_at::time
+from (values ('safdarjung', '11:00', '20:00'), ('majnu-ka-tilla', '12:00', '21:00')) as h(slug, opens_at, closes_at)
+join locations l on l.slug = h.slug cross join generate_series(0, 6) as d;
 
 insert into service_categories (name, slug, sort_order) values
   ('Manicure', 'manicure', 1),
@@ -45,6 +57,12 @@ from (values
 ) as s(cat, name, slug, description, price, is_from, minutes, override, sort)
 join service_categories c on c.slug = s.cat;
 
+-- One menu; Majnu ka Tilla charges less for a few services.
+insert into service_location_prices (service_id, location_id, price_paise)
+select s.id, l.id, p.price
+from (values ('gel-polish-manicure', 100000), ('gel-extensions', 220000), ('acrylic-extensions', 250000)) as p(slug, price)
+join services s on s.slug = p.slug join locations l on l.slug = 'majnu-ka-tilla';
+
 -- Placeholder service photos (public/placeholders). Real photos replace these in Services & prices.
 update services sv set image_path = '/placeholders/' || p.file
 from (values
@@ -72,14 +90,19 @@ where c.slug in ('manicure', 'pedicure', 'care-removal')
    or (c.slug = 'extensions' and st.slug in ('riya-sharma', 'sana-qureshi'))
    or (c.slug = 'nail-art' and st.slug in ('riya-sharma', 'anjali-rao', 'kavya-nair'));
 
--- Shifts: full day 11–20 on five days; each person has a weekly off-day and one has a split shift.
-insert into staff_shifts (staff_id, weekday, starts_at, ends_at)
-select st.id, d, '11:00', '20:00'
+-- Shifts: the studio's full day, with a weekly off-day each; one artist has a split shift, and
+-- Anjali works at Safdarjung from Friday to Sunday and at Majnu ka Tilla on her other days.
+insert into staff_shifts (staff_id, location_id, weekday, starts_at, ends_at)
+select st.id, l.id, d, oh.opens_at, oh.closes_at
 from staff st cross join generate_series(0, 6) as d
+join locations l on l.slug = case
+  when st.slug in ('sana-qureshi', 'kavya-nair') or (st.slug = 'anjali-rao' and d between 1 and 4) then 'majnu-ka-tilla'
+  else 'safdarjung' end
+join opening_hours oh on oh.location_id = l.id and oh.weekday = d
 where d <> (st.sort_order % 7) and st.slug <> 'pooja-verma';
 
-insert into staff_shifts (staff_id, weekday, starts_at, ends_at)
-select st.id, d, t.starts_at::time, t.ends_at::time
+insert into staff_shifts (staff_id, location_id, weekday, starts_at, ends_at)
+select st.id, (select id from locations where slug = 'safdarjung'), d, t.starts_at::time, t.ends_at::time
 from staff st cross join generate_series(1, 6) as d
 cross join (values ('11:00', '14:00'), ('16:00', '20:00')) as t(starts_at, ends_at)
 where st.slug = 'pooja-verma';

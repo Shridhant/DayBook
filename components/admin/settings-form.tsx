@@ -17,7 +17,8 @@ import { cn } from "@/lib/utils";
 import type { AdminSettings } from "@/server/admin/settings-admin";
 import { adminFetch, useMutation } from "./admin-kit";
 
-type Hours = AdminSettings["hours"];
+type Studio = AdminSettings["studios"][number];
+type Hours = Studio["hours"];
 type CalendarRule = "slotIntervalMin" | "bookingWindowDays" | "leadTimeMin" | "holdMinutes";
 type Panel = "amount" | "cancel" | "hours" | CalendarRule;
 
@@ -35,6 +36,7 @@ export function SettingsForm({ settings }: { settings: AdminSettings }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   // Remounts the dialog body on every open, so an abandoned edit never lingers.
   const [session, setSession] = useState(0);
+  const [studio, setStudio] = useState<Studio | undefined>(settings.studios[0]);
   const open = (p: Panel) => {
     setSession((s) => s + 1);
     setPanel(p);
@@ -53,7 +55,18 @@ export function SettingsForm({ settings }: { settings: AdminSettings }) {
 
       <Section icon={CalendarClock} title="Booking calendar" className="overflow-hidden">
         <Rows>
-          <Row label="Opening hours" hint="Shown on the website" value={<HoursSummary hours={settings.hours} />} onClick={() => open("hours")} />
+          {settings.studios.map((s) => (
+            <Row
+              key={s.id}
+              label="Opening hours"
+              hint={settings.studios.length > 1 ? s.name : "Shown on the website"}
+              value={<HoursSummary hours={s.hours} />}
+              onClick={() => {
+                setStudio(s);
+                open("hours");
+              }}
+            />
+          ))}
           {CALENDAR_RULES.map((rule) => (
             <Row key={rule.key} label={rule.title} hint={rule.hint} value={rule.summary(settings[rule.key])} onClick={() => open(rule.key)} />
           ))}
@@ -78,7 +91,7 @@ export function SettingsForm({ settings }: { settings: AdminSettings }) {
         </Dialog>
       ))}
       <Dialog {...dialog("hours")}>
-        <HoursDialog key={session} hours={settings.hours} onDone={close} />
+        {studio && <HoursDialog key={session} studio={studio} several={settings.studios.length > 1} onDone={close} />}
       </Dialog>
     </div>
   );
@@ -325,7 +338,7 @@ const CALENDAR_RULES: RuleSpec[] = [
     option: (n) => `${n} min`,
     summary: (n) => `Every ${n} min`,
     example: (n, s) => {
-      const open = timeToMinutes(firstOpenDay(s.hours)?.opensAt ?? "11:00");
+      const open = timeToMinutes(firstOpenDay(s.studios[0]?.hours ?? [])?.opensAt ?? "11:00");
       return `Customers see start times like ${[0, 1, 2, 3].map((i) => formatTime(open + i * n)).join(", ")}…`;
     },
     note: "Front-desk bookings use the same start times.",
@@ -392,7 +405,8 @@ function RuleDialog({ rule, settings, onDone }: { rule: RuleSpec; settings: Admi
   );
 }
 
-function HoursDialog({ hours: saved, onDone }: { hours: Hours; onDone: () => void }) {
+function HoursDialog({ studio, several, onDone }: { studio: Studio; several: boolean; onDone: () => void }) {
+  const saved = studio.hours;
   const { run, busy } = useMutation();
   const [hours, setHours] = useState(saved);
   const update = (weekday: number, patch: Partial<Hours[number]>) => setHours((h) => h.map((d) => (d.weekday === weekday ? { ...d, ...patch } : d)));
@@ -403,12 +417,12 @@ function HoursDialog({ hours: saved, onDone }: { hours: Hours; onDone: () => voi
   const copyFirst = () => first && setHours((h) => h.map((d) => (d.open ? { ...d, opensAt: first.opensAt, closesAt: first.closesAt } : d)));
 
   const save = async () => {
-    if (await run(() => adminFetch("/api/admin/settings/hours", { method: "PUT", body: { hours } }), "Opening hours saved")) onDone();
+    if (await run(() => adminFetch("/api/admin/settings/hours", { method: "PUT", body: { locationId: studio.id, hours } }), "Opening hours saved")) onDone();
   };
 
   return (
     <EditDialog
-      title="Opening hours"
+      title={several ? `Opening hours, ${studio.name}` : "Opening hours"}
       description="Shown on the website. Artists' shifts must fit inside these hours to be bookable."
       busy={busy}
       canSave={changed && invalid.size === 0}

@@ -29,6 +29,14 @@ export async function updateMoneySettings(input: MoneySettings): Promise<MoneySe
   return { tipsPayout: row.tips_payout, cashFloatPaise: row.cash_float_paise };
 }
 
+/** Change this studio's drawer starts with: its own float, or the salon's. */
+async function studioFloat(locationId: string): Promise<number> {
+  const [row] = await sql<{ float: number }[]>`
+    select coalesce(l.cash_float_paise, s.cash_float_paise) as float from locations l cross join settings s where l.id = ${locationId}`;
+  if (!row) throw notFound("Studio");
+  return row.float;
+}
+
 /* ---------- Bills ---------- */
 
 export type BillPayment = { method: PaymentMethod; amountPaise: number };
@@ -38,6 +46,7 @@ export type BillRow = {
   number: string;
   status: "closed" | "void";
   closedAt: Date;
+  locationName: string;
   voidReason: string | null;
   bookingId: string;
   bookingCode: string;
@@ -59,6 +68,7 @@ type BillDbRow = {
   number: string;
   status: "closed" | "void";
   closed_at: Date;
+  location_name: string;
   void_reason: string | null;
   booking_id: string;
   booking_code: string;
@@ -75,7 +85,7 @@ type BillDbRow = {
 };
 
 const billColumns = sql`
-  bl.id, bl.number, bl.status, bl.closed_at, bl.void_reason, bl.booking_id, b.code as booking_code,
+  bl.id, bl.number, bl.status, bl.closed_at, lo.name as location_name, bl.void_reason, bl.booking_id, b.code as booking_code,
   bl.customer_id, c.name as customer_name, bl.taxable_paise, (bl.cgst_paise + bl.sgst_paise) as gst_paise,
   bl.discount_paise, bl.total_paise, bl.tip_paise, bl.tip_staff_id, ts.name as tip_staff_name,
   (select json_agg(json_build_object('method', p.method, 'amountPaise', p.amount_paise)
@@ -84,7 +94,7 @@ const billColumns = sql`
 
 const billJoins = sql`
   from bills bl join bookings b on b.id = bl.booking_id join customers c on c.id = bl.customer_id
-  left join staff ts on ts.id = bl.tip_staff_id`;
+  join locations lo on lo.id = bl.location_id left join staff ts on ts.id = bl.tip_staff_id`;
 
 function toBillRow(r: BillDbRow): BillRow {
   return {
@@ -92,6 +102,7 @@ function toBillRow(r: BillDbRow): BillRow {
     number: r.number,
     status: r.status,
     closedAt: r.closed_at,
+    locationName: r.location_name,
     voidReason: r.void_reason,
     bookingId: r.booking_id,
     bookingCode: r.booking_code,
@@ -129,6 +140,8 @@ export type NotBilled = { id: string; code: string; customerName: string; staffN
 
 export type DayMoney = {
   date: DateKey;
+  /** Each studio has its own drawer and day. */
+  locationId: string;
   tipsPayout: TipsPayout;
   bills: BillRow[];
   voided: BillRow[];
@@ -152,17 +165,18 @@ export type DayMoney = {
 
 const NO_TAKINGS: Taken = { online: 0, upi: 0, cash: 0, card: 0 };
 
-export async function getDayMoney(date: DateKey, now: Date = new Date()): Promise<DayMoney> {
+export async function getDayMoney(locationId: string, date: DateKey, now: Date = new Date()): Promise<DayMoney> {
   const day = istDayRange(date);
-  const [settings, bills, [online], [close], notBilled] = await Promise.all([
+  const [settings, floatPaise, bills, [online], [close], notBilled] = await Promise.all([
     getMoneySettings(),
+    studioFloat(locationId),
     sql<BillDbRow[]>`
       select ${billColumns} ${billJoins}
-      where bl.closed_at >= ${day.start} and bl.closed_at < ${day.end}
+      where bl.location_id = ${locationId} and bl.closed_at >= ${day.start} and bl.closed_at < ${day.end}
       order by bl.closed_at, bl.seq`,
     sql<{ total: number }[]>`
-      select coalesce(sum(amount_paise - refunded_paise), 0)::float8 as total from payments
-      where status = 'captured' and updated_at >= ${day.start} and updated_at < ${day.end}`,
+      select coalesce(sum(p.amount_paise - p.refunded_paise), 0)::float8 as total from payments p join bookings b on b.id = p.booking_id
+      where b.location_id = ${locationId} and p.status = 'captured' and p.updated_at >= ${day.start} and p.updated_at < ${day.end}`,
     sql<
       {
         float_paise: number; cash_taken_paise: number; tips_paid_out_paise: number; expected_paise: number; counted_paise: number;
@@ -172,11 +186,11 @@ export async function getDayMoney(date: DateKey, now: Date = new Date()): Promis
       select d.float_paise, d.cash_taken_paise, d.tips_paid_out_paise, d.expected_paise, d.counted_paise, d.note, d.closed_at,
              u.name as closed_by_name
       from day_closes d left join users u on u.id = d.closed_by
-      where d.date = ${date}`,
+      where d.location_id = ${locationId} and d.date = ${date}`,
     sql<{ id: string; code: string; customer_name: string; staff_name: string; starts_at: Date; status: "confirmed" | "completed" }[]>`
       select b.id, b.code, c.name as customer_name, st.name as staff_name, b.starts_at, b.status
       from bookings b join customers c on c.id = b.customer_id join staff st on st.id = b.staff_id
-      where b.starts_at >= ${day.start} and b.starts_at < ${day.end} and b.starts_at < ${now}
+      where b.location_id = ${locationId} and b.starts_at >= ${day.start} and b.starts_at < ${day.end} and b.starts_at < ${now}
         and b.status in ('confirmed', 'completed')
         and b.starts_at >= ((select billing_since from settings)::timestamp at time zone 'Asia/Kolkata')
         and not exists (select 1 from bills bl where bl.booking_id = b.id and bl.status = 'closed')
@@ -198,10 +212,11 @@ export async function getDayMoney(date: DateKey, now: Date = new Date()): Promis
   }
 
   const tipsPaise = sum((b) => b.tipPaise);
-  const drawerInput = { floatPaise: settings.cashFloatPaise, cashTakenPaise: taken.cash, tipsPaise, tipsPayout: settings.tipsPayout };
+  const drawerInput = { floatPaise, cashTakenPaise: taken.cash, tipsPaise, tipsPayout: settings.tipsPayout };
 
   return {
     date,
+    locationId,
     tipsPayout: settings.tipsPayout,
     bills: closed,
     voided: rows.filter((b) => b.status === "void"),
@@ -215,7 +230,7 @@ export async function getDayMoney(date: DateKey, now: Date = new Date()): Promis
     tips: [...tipsByArtist.values()].sort((a, b) => b.tipsPaise - a.tipsPaise || a.name.localeCompare(b.name)),
     onlineCapturedPaise: online.total,
     drawer: {
-      floatPaise: settings.cashFloatPaise,
+      floatPaise,
       cashTakenPaise: taken.cash,
       tipsPaidOutPaise: tipsPaidOut(tipsPaise, settings.tipsPayout),
       expectedPaise: expectedCash(drawerInput),
@@ -238,11 +253,11 @@ export async function getDayMoney(date: DateKey, now: Date = new Date()): Promis
 }
 
 /**
- * Records the drawer count for a day (counting again replaces it). The expected figure is worked
+ * Records a studio's drawer count for a day (counting again replaces it). The expected figure is worked
  * out here from the day's bills, never sent by the client.
  */
 export async function closeDay(
-  input: { date: DateKey; countedPaise: number; note: string | null; user: { id: string; role: StaffRole } },
+  input: { locationId: string; date: DateKey; countedPaise: number; note: string | null; user: { id: string; role: StaffRole } },
   now: Date = new Date(),
 ): Promise<DayClose> {
   const today = istToday(now);
@@ -251,7 +266,7 @@ export async function closeDay(
       ? new AdminError(400, "invalid_request", "You can't close a day that hasn't happened yet.", "date")
       : new AdminError(403, "forbidden", "The front desk can only close today. Ask the owner to correct an earlier day.");
   }
-  const day = await getDayMoney(input.date, now);
+  const day = await getDayMoney(input.locationId, input.date, now);
   const expected = day.drawer.expectedPaise;
   const diff = overShort(input.countedPaise, expected);
   if (diff !== 0 && !input.note) {
@@ -259,6 +274,7 @@ export async function closeDay(
   }
   await sql`
     insert into day_closes ${sql({
+      location_id: input.locationId,
       date: input.date,
       float_paise: day.drawer.floatPaise,
       cash_taken_paise: day.drawer.cashTakenPaise,
@@ -269,11 +285,11 @@ export async function closeDay(
       closed_by: input.user.id,
       closed_at: now,
     })}
-    on conflict (date) do update set
+    on conflict (location_id, date) do update set
       float_paise = excluded.float_paise, cash_taken_paise = excluded.cash_taken_paise,
       tips_paid_out_paise = excluded.tips_paid_out_paise, expected_paise = excluded.expected_paise,
       counted_paise = excluded.counted_paise, note = excluded.note, closed_by = excluded.closed_by, closed_at = excluded.closed_at`;
-  const saved = await getDayMoney(input.date, now);
+  const saved = await getDayMoney(input.locationId, input.date, now);
   if (!saved.close) throw notFound("Day close");
   return saved.close;
 }
@@ -282,7 +298,7 @@ export async function closeDay(
 
 export type TipsOwed = { staffId: string; name: string; owedPaise: number; since: Date | null };
 
-/** Tips on closed bills since each artist's last payout. */
+/** Tips on closed bills since each artist's last payout, at any studio (an artist is paid once for all of them). */
 export async function getTipsOwed(now: Date = new Date()): Promise<TipsOwed[]> {
   const rows = await sql<{ staff_id: string; name: string; owed: number; since: Date | null }[]>`
     with last as (select staff_id, max(upto) as upto from tip_payouts group by staff_id)
@@ -327,6 +343,7 @@ function billWhere(f: BillFilters) {
   const digits = f.q?.replace(/\D/g, "") ?? "";
   return sql`
     where bl.closed_at >= ${start} and bl.closed_at < ${end}
+    ${f.locationId ? sql`and bl.location_id = ${f.locationId}` : sql``}
     ${f.status ? sql`and bl.status = ${f.status}` : sql``}
     ${f.method ? sql`and exists (select 1 from bill_payments p where p.bill_id = bl.id and p.method = ${f.method})` : sql``}
     ${
@@ -344,7 +361,7 @@ export async function listBills(f: BillFilters, page: number): Promise<{ rows: B
   const [rows, [totals]] = await Promise.all([
     sql<BillDbRow[]>`
       select ${billColumns} ${billJoins} ${where}
-      order by bl.closed_at desc, bl.seq desc
+      order by bl.closed_at desc, bl.seq desc, bl.id
       limit ${BILLS_PAGE_SIZE} offset ${(page - 1) * BILLS_PAGE_SIZE}`,
     sql<{ bills: number; voided: number; total: number; taxable: number; gst: number; tips: number }[]>`
       select count(*) filter (where bl.status = 'closed')::int as bills,
@@ -373,47 +390,48 @@ export async function exportBills(f: BillFilters): Promise<(BillRow & { cgstPais
 
 /* ---------- GST summary (owner) ---------- */
 
+/** One number series for a month: what the document summary in GSTR-1 asks for. */
+export type GstSeries = { studio: string; gstin: string | null; bills: number; firstNumber: string; lastNumber: string; voidNumbers: string[]; taxablePaise: number; cgstPaise: number; sgstPaise: number; totalPaise: number };
+
 export type GstMonth = {
   month: string;
   bills: number;
-  firstNumber: string | null;
-  lastNumber: string | null;
-  voidNumbers: string[];
+  /** Each studio numbers its own bills, so a month has a series per studio that billed. */
+  series: GstSeries[];
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
   totalPaise: number;
 };
 
-/** Month by month for a financial year: what GSTR-1 and the document series summary need. */
-export async function getGstSummary(fy: number): Promise<GstMonth[]> {
-  const rows = await sql<
-    { month: string; bills: number; first: string | null; last: string | null; voided: string[] | null; taxable: number; cgst: number; sgst: number; total: number }[]
-  >`
-    select to_char(closed_at at time zone 'Asia/Kolkata', 'YYYY-MM') as month,
-      count(*) filter (where status = 'closed')::int as bills,
-      (array_agg(number order by seq))[1] as first,
-      (array_agg(number order by seq desc))[1] as last,
-      array_agg(number order by seq) filter (where status = 'void') as voided,
-      coalesce(sum(taxable_paise) filter (where status = 'closed'), 0)::float8 as taxable,
-      coalesce(sum(cgst_paise) filter (where status = 'closed'), 0)::float8 as cgst,
-      coalesce(sum(sgst_paise) filter (where status = 'closed'), 0)::float8 as sgst,
-      coalesce(sum(total_paise) filter (where status = 'closed'), 0)::float8 as total
-    from bills where fy = ${fy}
-    group by 1`;
-  const byMonth = new Map(rows.map((r) => [r.month, r]));
+/** Month by month for a financial year, for one studio or all of them. */
+export async function getGstSummary(fy: number, locationId: string | null = null): Promise<GstMonth[]> {
+  const rows = await sql<(GstSeries & { month: string })[]>`
+    select to_char(bl.closed_at at time zone 'Asia/Kolkata', 'YYYY-MM') as month, lo.name as studio,
+      (array_agg(bl.gstin order by bl.seq desc))[1] as gstin,
+      count(*) filter (where bl.status = 'closed')::int as bills,
+      (array_agg(bl.number order by bl.seq))[1] as "firstNumber",
+      (array_agg(bl.number order by bl.seq desc))[1] as "lastNumber",
+      coalesce(array_agg(bl.number order by bl.seq) filter (where bl.status = 'void'), '{}') as "voidNumbers",
+      coalesce(sum(bl.taxable_paise) filter (where bl.status = 'closed'), 0)::float8 as "taxablePaise",
+      coalesce(sum(bl.cgst_paise) filter (where bl.status = 'closed'), 0)::float8 as "cgstPaise",
+      coalesce(sum(bl.sgst_paise) filter (where bl.status = 'closed'), 0)::float8 as "sgstPaise",
+      coalesce(sum(bl.total_paise) filter (where bl.status = 'closed'), 0)::float8 as "totalPaise"
+    from bills bl join locations lo on lo.id = bl.location_id
+    where bl.fy = ${fy} ${locationId ? sql`and bl.location_id = ${locationId}` : sql``}
+    group by 1, lo.id, lo.name, lo.sort_order
+    order by 1, lo.sort_order, lo.name`;
   return fyMonths(fy).map((month) => {
-    const r = byMonth.get(month);
+    const series = rows.filter((r) => r.month === month);
+    const sum = (pick: (s: GstSeries) => number) => series.reduce((t, s) => t + pick(s), 0);
     return {
       month,
-      bills: r?.bills ?? 0,
-      firstNumber: r?.first ?? null,
-      lastNumber: r?.last ?? null,
-      voidNumbers: r?.voided ?? [],
-      taxablePaise: r?.taxable ?? 0,
-      cgstPaise: r?.cgst ?? 0,
-      sgstPaise: r?.sgst ?? 0,
-      totalPaise: r?.total ?? 0,
+      bills: sum((s) => s.bills),
+      series,
+      taxablePaise: sum((s) => s.taxablePaise),
+      cgstPaise: sum((s) => s.cgstPaise),
+      sgstPaise: sum((s) => s.sgstPaise),
+      totalPaise: sum((s) => s.totalPaise),
     };
   });
 }

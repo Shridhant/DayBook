@@ -8,13 +8,14 @@ import type { SalonConfig } from "./salon-config";
  */
 export const site: SalonConfig = salon;
 
-export function whatsappLink(message: string): string | null {
-  if (!site.whatsapp) return null;
-  return `https://wa.me/${site.whatsapp}?text=${encodeURIComponent(message)}`;
+/** Opens a WhatsApp chat: with a studio when its number is passed (CatalogLocation.contact), else the salon's. */
+export function whatsappLink(message: string, whatsapp: string = site.whatsapp): string | null {
+  if (!whatsapp) return null;
+  return `https://wa.me/${whatsapp}?text=${encodeURIComponent(message)}`;
 }
 
-export function telLink(): string | null {
-  return site.phone ? `tel:${site.phone.replace(/[^\d+]/g, "")}` : null;
+export function telLink(phone: string = site.phone): string | null {
+  return phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;

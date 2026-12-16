@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { formatDate, formatMonthShort, formatTime, formatWeekdayShort, parseDateKey } from "@/lib/time";
 import type { AdminBooking } from "@/server/admin/bookings";
 import { BookingSheet } from "./booking-sheet";
+import { useAdminScope } from "./location-switcher";
 import type { MoveArtist } from "./move-booking-dialog";
 import { SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from "./booking-ui";
 
@@ -49,6 +50,7 @@ function statusPill(b: AdminBooking) {
 /** `hideCustomer`: every row is the same person (their profile and history). */
 export function BookingsTable({ rows, artists, thisYear, className, hideCustomer = false }: ListProps & { hideCustomer?: boolean }) {
   const { open, sheet } = useBookingSheet(artists);
+  const { several } = useAdminScope();
 
   if (rows.length === 0) {
     return (
@@ -98,7 +100,10 @@ export function BookingsTable({ rows, artists, thisYear, className, hideCustomer
                   <span className="block truncate">{b.items.map((i) => i.name).join(", ")}</span>
                   <span className="block text-xs text-muted">{SOURCE_LABEL[b.source]}</span>
                 </td>
-                <td className="td whitespace-nowrap">{b.staffName}</td>
+                <td className="td whitespace-nowrap">
+                  {b.staffName}
+                  {several && <span className="block text-xs text-muted">{b.location.name}</span>}
+                </td>
                 <td className="td text-right tabular-nums">{formatINR(b.totalPaise)}</td>
                 <td className="td whitespace-nowrap">{statusPill(b)}</td>
               </tr>
@@ -117,6 +122,7 @@ export function BookingsTable({ rows, artists, thisYear, className, hideCustomer
  */
 export function BookingCards({ rows, artists, thisYear, className }: ListProps) {
   const { open, sheet } = useBookingSheet(artists);
+  const { several } = useAdminScope();
   if (rows.length === 0) return null;
 
   return (
@@ -133,7 +139,7 @@ export function BookingCards({ rows, artists, thisYear, className }: ListProps) 
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium">{b.items.map((i) => i.name).join(", ") || "No services"}</span>
                 <span className="block truncate text-[12px] text-muted">
-                  <span className="tabular-nums">{formatTime(b.startMin)}</span> · {b.staffName} · {SOURCE_LABEL[b.source]}
+                  <span className="tabular-nums">{formatTime(b.startMin)}</span> · {b.staffName} · {several ? b.location.name : SOURCE_LABEL[b.source]}
                 </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">

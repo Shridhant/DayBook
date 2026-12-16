@@ -18,6 +18,7 @@ const bodySchema = z.object({
     .min(1, "Choose at least one service")
     .max(10)
     .refine((ids) => new Set(ids).size === ids.length, "Each service can only be chosen once"),
+  locationId: z.uuid().nullish(),
   staffId: z.uuid().nullish(),
   date: z.string().refine(isDateKey, "Invalid date"),
   startMinutes: z.number().int().min(0).max(1439),

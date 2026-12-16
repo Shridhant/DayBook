@@ -12,8 +12,10 @@ import { Select } from "@/components/ui/menu";
 import { Checkbox, Switch } from "@/components/ui/toggle";
 import { formatINR, paiseToRupeesInput } from "@/lib/money";
 import { formatDuration } from "@/lib/time";
+import type { LocationOption } from "@/server/admin/locations";
 import type { AdminCategory, AdminService } from "@/server/admin/services-admin";
 import type { StaffListItem } from "@/server/admin/staff-admin";
+import { studioLabel } from "./location-switcher";
 import { adminFetch, ImageUpload, RowActions, useMutation } from "./admin-kit";
 
 type Form = {
@@ -21,6 +23,8 @@ type Form = {
   name: string;
   description: string;
   price: string;
+  /** Typed per studio; empty = the menu price. */
+  studioPrices: Record<string, string>;
   priceIsFrom: boolean;
   durationMin: number;
   bookingAmountOverride: string;
@@ -38,6 +42,7 @@ function toForm(s: AdminService | null, categoryId: string): Form {
         name: s.name,
         description: s.description ?? "",
         price: paiseToRupeesInput(s.pricePaise),
+        studioPrices: Object.fromEntries(s.locationPrices.map((p) => [p.locationId, paiseToRupeesInput(p.pricePaise)])),
         priceIsFrom: s.priceIsFrom,
         durationMin: s.durationMin,
         bookingAmountOverride: s.bookingAmountOverridePaise === null ? "" : paiseToRupeesInput(s.bookingAmountOverridePaise),
@@ -50,6 +55,7 @@ function toForm(s: AdminService | null, categoryId: string): Form {
         name: "",
         description: "",
         price: "",
+        studioPrices: {},
         priceIsFrom: false,
         durationMin: 60,
         bookingAmountOverride: "",
@@ -59,14 +65,17 @@ function toForm(s: AdminService | null, categoryId: string): Form {
       };
 }
 
+/** `studios`: with several, a service can cost more or less at one of them. Empty for a one-studio salon. */
 export function ServicesManager({
   categories,
   services,
   staff,
+  studios,
 }: {
   categories: AdminCategory[];
   services: AdminService[];
   staff: StaffListItem[];
+  studios: LocationOption[];
 }) {
   const { run, busy } = useMutation();
   const [editing, setEditing] = useState<{ id: string | null; form: Form } | null>(null);
@@ -83,9 +92,11 @@ export function ServicesManager({
   async function save() {
     if (!editing) return;
     const { id, form } = editing;
+    const { studioPrices, ...rest } = form;
+    const locationPrices = Object.entries(studioPrices).flatMap(([locationId, price]) => (price.trim() ? [{ locationId, price }] : []));
     setError(null);
     const ok = await run(
-      () => adminFetch(id ? `/api/admin/services/${id}` : "/api/admin/services", { method: id ? "PUT" : "POST", body: form }).catch((e) => {
+      () => adminFetch(id ? `/api/admin/services/${id}` : "/api/admin/services", { method: id ? "PUT" : "POST", body: { ...rest, locationPrices } }).catch((e) => {
         setError({ field: e.field, message: e.message });
         throw e;
       }),
@@ -169,6 +180,14 @@ export function ServicesManager({
                           <td className="td text-right tabular-nums">
                             {s.priceIsFrom && <span className="text-muted">from </span>}
                             {formatINR(s.pricePaise)}
+                            {studios.length > 0 && s.locationPrices.length > 0 && (
+                              <span
+                                className="block text-xs text-muted"
+                                title={s.locationPrices.map((p) => `${studios.find((l) => l.id === p.locationId)?.name ?? "Studio"}: ${formatINR(p.pricePaise)}`).join("\n")}
+                              >
+                                varies
+                              </span>
+                            )}
                           </td>
                           <td className="td text-right text-muted tabular-nums">
                             {s.bookingAmountOverridePaise === null ? "Default" : formatINR(s.bookingAmountOverridePaise)}
@@ -256,6 +275,26 @@ export function ServicesManager({
               >
                 <Input inputMode="decimal" value={editing.form.bookingAmountOverride} onChange={(e) => patch({ bookingAmountOverride: e.target.value })} />
               </Field>
+              {studios.length > 0 && (
+                <fieldset className="sm:col-span-2">
+                  <legend className="label">Price at each studio (₹)</legend>
+                  <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2">
+                    {studios.map((l) => (
+                      <label key={l.id} className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-[13px]">{studioLabel(l)}</span>
+                        <Input
+                          inputMode="decimal"
+                          className="w-28"
+                          placeholder={editing.form.price || "Same"}
+                          value={editing.form.studioPrices[l.id] ?? ""}
+                          onChange={(e) => patch({ studioPrices: { ...editing.form.studioPrices, [l.id]: e.target.value } })}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-xs text-muted">Leave empty where the price above applies.</p>
+                </fieldset>
+              )}
               <Field label="Description" hint="One line, shown on the menu" className="sm:col-span-2">
                 <Textarea rows={2} value={editing.form.description} maxLength={300} onChange={(e) => patch({ description: e.target.value })} />
               </Field>

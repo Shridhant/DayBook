@@ -1,10 +1,12 @@
 import { Download, Landmark } from "lucide-react";
 import Link from "next/link";
+import { toQuery } from "@/components/admin/pager";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Code } from "@/components/ui/badge";
 import { formatINR } from "@/lib/money";
 import { formatMonthShort } from "@/lib/time";
+import type { LocationOption } from "@/server/admin/locations";
 import type { GstMonth } from "@/server/money";
 import { PrintButton } from "./money-actions";
 
@@ -14,15 +16,34 @@ const fyLabel = (fy: number) => `${fy}–${String((fy + 1) % 100).padStart(2, "0
  * Owner: the financial year month by month, the figures a CA files GSTR-1 and GSTR-3B from, plus
  * the document series (first and last number, voided numbers).
  */
-export function GstView({ fy, years, months, registered }: { fy: number; years: number[]; months: GstMonth[]; registered: boolean }) {
+export function GstView({
+  fy,
+  years,
+  months,
+  registered,
+  studios,
+  studio,
+}: {
+  fy: number;
+  years: number[];
+  months: GstMonth[];
+  registered: boolean;
+  /** Empty for a one-studio salon. */
+  studios: LocationOption[];
+  studio: string | null;
+}) {
   const sum = (pick: (m: GstMonth) => number) => months.reduce((t, m) => t + pick(m), 0);
+  // Returns are filed per GSTIN, so a total across registrations is no use to the CA.
+  const gstins = new Set(months.flatMap((m) => m.series.flatMap((s) => (s.gstin ? [s.gstin] : []))));
+  const href = (next: { fy?: number; studio?: string | null }) =>
+    `/admin/money${toQuery({ tab: "gst", fy: next.fy ?? fy, studio: (next.studio === undefined ? studio : next.studio) ?? undefined })}`;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2" data-print-hide>
         <nav aria-label="Financial year" className="flex flex-wrap gap-1">
           {years.map((y) => (
             <Button key={y} asChild size="sm" variant={y === fy ? "muted" : "ghost"}>
-              <Link href={`/admin/money?tab=gst&fy=${y}`} aria-current={y === fy ? "page" : undefined}>
+              <Link href={href({ fy: y })} aria-current={y === fy ? "page" : undefined}>
                 FY {fyLabel(y)}
               </Link>
             </Button>
@@ -31,12 +52,30 @@ export function GstView({ fy, years, months, registered }: { fy: number; years: 
         <div className="flex gap-1.5">
           <PrintButton />
           <Button asChild size="sm">
-            <a href={`/api/admin/money/gst?fy=${fy}`} download>
+            <a href={`/api/admin/money/gst${toQuery({ fy, studio: studio ?? undefined })}`} download>
               <Download /> CSV for your CA
             </a>
           </Button>
         </div>
       </div>
+
+      {studios.length > 0 && (
+        <nav aria-label="Studio" className="flex flex-wrap gap-1" data-print-hide>
+          {[{ id: null, name: "All studios" }, ...studios].map((l) => (
+            <Button key={l.id ?? "all"} asChild size="sm" variant={l.id === studio ? "muted" : "ghost"}>
+              <Link href={href({ studio: l.id })} aria-current={l.id === studio ? "page" : undefined}>
+                {l.name}
+              </Link>
+            </Button>
+          ))}
+        </nav>
+      )}
+
+      {gstins.size > 1 && (
+        <Alert size="app" tone="info" title="These studios have different GSTINs">
+          GST returns are filed separately for each GSTIN. Pick a studio for its own figures; the CSV shows the GSTIN on every row.
+        </Alert>
+      )}
 
       {!registered && (
         <Alert size="app" tone="info" title="The salon isn't billing as a regular GST business">
@@ -63,22 +102,19 @@ export function GstView({ fy, years, months, registered }: { fy: number; years: 
           </thead>
           <tbody>
             {months.map((m) => (
-              <tr key={m.month} className={m.bills === 0 && m.voidNumbers.length === 0 ? "text-muted" : undefined}>
+              <tr key={m.month} className={m.series.length === 0 ? "text-muted" : undefined}>
                 <td className="td whitespace-nowrap">{formatMonthShort(`${m.month}-01`)} {m.month.slice(0, 4)}</td>
                 <td className="td text-right tabular-nums">{m.bills}</td>
-                <td className="td text-[13px] whitespace-nowrap">
-                  {m.firstNumber ? (
-                    <>
-                      <Code>{m.firstNumber}</Code> – <Code>{m.lastNumber}</Code>
-                      {m.voidNumbers.length > 0 && (
-                        <span className="block text-xs text-muted">
-                          Void: {m.voidNumbers.join(", ")}
+                <td className="td py-2.5 text-[13px] whitespace-nowrap">
+                  {m.series.length
+                    ? m.series.map((n) => (
+                        <span key={n.firstNumber} className="block [&+&]:mt-1.5">
+                          {studios.length > 0 && !studio && <span className="block text-xs text-muted">{n.studio}</span>}
+                          <Code>{n.firstNumber}</Code> – <Code>{n.lastNumber}</Code>
+                          {n.voidNumbers.length > 0 && <span className="block text-xs text-muted">Void: {n.voidNumbers.join(", ")}</span>}
                         </span>
-                      )}
-                    </>
-                  ) : (
-                    "–"
-                  )}
+                      ))
+                    : "–"}
                 </td>
                 <td className="td text-right tabular-nums">{formatINR(m.taxablePaise)}</td>
                 <td className="td text-right tabular-nums">{formatINR(m.cgstPaise)}</td>

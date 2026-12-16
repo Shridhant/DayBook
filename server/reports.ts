@@ -29,6 +29,8 @@ import { istDayRange, istToday, type DateKey } from "@/lib/time";
  */
 
 export type ReportFilters = DateRange & {
+  /** One studio; null = all of them together. */
+  locationId: string | null;
   staffId: string | null;
   categoryId: string | null;
   source: ReportSource | null;
@@ -87,6 +89,17 @@ export type ArtistRow = {
   capacityMinutes: number;
   clients: number;
 };
+/** Each studio side by side; empty with one studio, or when the report is already for one. */
+export type StudioRow = {
+  id: string;
+  name: string;
+  bookings: number;
+  noShows: number;
+  revenuePaise: number;
+  clients: number;
+  bookedMinutes: number;
+  capacityMinutes: number;
+};
 export type ClientRow = { id: string; name: string; phone: string; visits: number; spentPaise: number; lastVisit: Date };
 export type WinBackRow = ClientRow & { favourite: string | null };
 
@@ -105,6 +118,7 @@ export type Report = {
   services: ServiceRow[];
   categories: CategoryRow[];
   artists: ArtistRow[];
+  studios: StudioRow[];
   topClients: ClientRow[];
   winBack: WinBackRow[];
 };
@@ -145,12 +159,13 @@ function scoped(f: ReportFilters, range: DateRange) {
            where i.booking_id = b.id and s.category_id = ${f.categoryId})`
     : sql`b.total_paise`;
   return sql`
-    select b.id, b.customer_id, b.staff_id, b.status, b.source, b.starts_at, b.ends_at, b.created_at, bl.id as bill_id,
+    select b.id, b.location_id, b.customer_id, b.staff_id, b.status, b.source, b.starts_at, b.ends_at, b.created_at, bl.id as bill_id,
       (case when bl.id is not null then ${billed} else ${exGst(booked)} end)::float8 as value
     from bookings b
     left join bills bl on bl.booking_id = b.id and bl.status = 'closed'
     where b.starts_at >= ${start} and b.starts_at < ${end}
       and b.status in ('confirmed', 'completed', 'no_show', 'cancelled')
+      ${f.locationId ? sql`and b.location_id = ${f.locationId}` : sql``}
       ${f.staffId ? sql`and b.staff_id = ${f.staffId}` : sql``}
       ${f.source ? sql`and b.source = ${f.source}` : sql``}
       ${
@@ -280,13 +295,12 @@ async function takingsFor(f: ReportFilters, range: DateRange): Promise<ReportTak
 
 /**
  * Shift minutes each active artist was available in the range: their weekly shifts on every day,
- * minus salon closures and the part of each shift covered by approved leave.
+ * minus their studio's closures and the part of each shift covered by approved leave.
  */
 async function capacityByArtist(f: ReportFilters, range: DateRange): Promise<Map<string, number>> {
   const rows = await sql<{ staff_id: string; minutes: number }[]>`
     with days as (
       select d::date as day from generate_series(${range.from}::date, ${range.to}::date, interval '1 day') d
-      where d::date not in (select date from salon_closures)
     ),
     shifts as (
       select sh.staff_id,
@@ -295,7 +309,10 @@ async function capacityByArtist(f: ReportFilters, range: DateRange): Promise<Map
       from days
       join staff_shifts sh on sh.weekday = extract(dow from days.day)
       join staff st on st.id = sh.staff_id and st.active
-      ${f.staffId ? sql`where sh.staff_id = ${f.staffId}` : sql``}
+      where not exists (select 1 from salon_closures c
+                        where c.date = days.day and (c.location_id is null or c.location_id = sh.location_id))
+      ${f.locationId ? sql`and sh.location_id = ${f.locationId}` : sql``}
+      ${f.staffId ? sql`and sh.staff_id = ${f.staffId}` : sql``}
     )
     select staff_id, sum(
       extract(epoch from e_at - s_at) / 60 - coalesce((
@@ -440,6 +457,30 @@ async function tipsByArtist(f: ReportFilters): Promise<Map<string, number>> {
   return new Map(rows.map((r) => [r.staff_id, r.tips]));
 }
 
+async function studiosFor(f: ReportFilters): Promise<StudioRow[]> {
+  if (f.locationId) return [];
+  const rows = await sql<(Omit<StudioRow, "capacityMinutes"> & { active: boolean })[]>`
+    with b as (${scoped(f, f)})
+    select lo.id, lo.name, lo.active,
+      count(b.id) filter (where b.status in ${ACTIVE})::int as bookings,
+      count(b.id) filter (where b.status = 'no_show')::int as "noShows",
+      coalesce(sum(b.value) filter (where b.status = 'completed'), 0)::float8 as "revenuePaise",
+      count(distinct b.customer_id) filter (where b.status = 'completed')::int as clients,
+      coalesce(sum(extract(epoch from b.ends_at - b.starts_at) / 60) filter (where b.status in ${ACTIVE}), 0)::int as "bookedMinutes"
+    from locations lo left join b on b.location_id = lo.id
+    group by lo.id, lo.name, lo.active, lo.sort_order
+    order by "revenuePaise" desc, lo.sort_order`;
+  if (rows.length < 2) return [];
+  return Promise.all(
+    rows
+      .filter((r) => r.active || r.bookings > 0)
+      .map(async (r) => {
+        const capacity = await capacityByArtist({ ...f, locationId: r.id }, f);
+        return { ...r, capacityMinutes: [...capacity.values()].reduce((s, m) => s + m, 0) };
+      }),
+  );
+}
+
 async function topClientsFor(f: ReportFilters): Promise<ClientRow[]> {
   return sql<ClientRow[]>`
     with b as (${scoped(f, f)})
@@ -453,7 +494,7 @@ async function topClientsFor(f: ReportFilters): Promise<ClientRow[]> {
 
 /**
  * Regulars drifting away: 2+ completed visits ever, none in the last WIN_BACK_DAYS and nothing
- * booked ahead. Independent of the period (it's about today); follows the artist filter.
+ * booked ahead. Independent of the period (it's about today); follows the studio and artist filters.
  */
 async function winBackFor(f: ReportFilters, now: Date): Promise<WinBackRow[]> {
   const cutoff = new Date(now.getTime() - WIN_BACK_DAYS * 86_400_000);
@@ -464,6 +505,7 @@ async function winBackFor(f: ReportFilters, now: Date): Promise<WinBackRow[]> {
        group by i.name_snapshot order by count(*) desc, i.name_snapshot limit 1) as favourite
     from bookings b join customers c on c.id = b.customer_id
     where b.status = 'completed' ${f.staffId ? sql`and b.staff_id = ${f.staffId}` : sql``}
+      ${f.locationId ? sql`and b.location_id = ${f.locationId}` : sql``}
     group by c.id
     having count(*) >= 2 and max(b.starts_at) < ${cutoff}
       and not exists (
@@ -477,7 +519,7 @@ export async function getReport(filters: ReportFilters, now: Date = new Date()):
   const bucket = pickBucket(filters);
   const ranges = comparisonRanges(filters, istToday(now));
   const sameAsShown = ranges && ranges.current.from === filters.from && ranges.current.to === filters.to;
-  const [summary, comparedCurrent, comparedPrevious, trend, previousTrend, channels, leadTime, heatmap, services, categories, artists, topClients, winBack] =
+  const [summary, comparedCurrent, comparedPrevious, trend, previousTrend, channels, leadTime, heatmap, services, categories, artists, studios, topClients, winBack] =
     await Promise.all([
       summaryFor(filters, filters, now),
       ranges && !sameAsShown ? summaryFor(filters, ranges.current, now) : null,
@@ -490,6 +532,7 @@ export async function getReport(filters: ReportFilters, now: Date = new Date()):
       servicesFor(filters),
       categoriesFor(filters),
       artistsFor(filters),
+      studiosFor(filters),
       topClientsFor(filters),
       winBackFor(filters, now),
     ]);
@@ -497,7 +540,7 @@ export async function getReport(filters: ReportFilters, now: Date = new Date()):
     ranges && comparedPrevious
       ? { current: comparedCurrent ?? summary, previous: comparedPrevious, currentRange: ranges.current, previousRange: ranges.previous }
       : null;
-  return { filters, bucket, summary, comparison, trend, previousTrend, channels, leadTime, heatmap, services, categories, artists, topClients, winBack };
+  return { filters, bucket, summary, comparison, trend, previousTrend, channels, leadTime, heatmap, services, categories, artists, studios, topClients, winBack };
 }
 
 /**

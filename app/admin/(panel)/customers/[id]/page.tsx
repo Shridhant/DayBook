@@ -28,6 +28,7 @@ import { formatIndianMobile, toE164 } from "@/lib/phone";
 import { formatDate, formatMonthShort, formatTime, formatWeekdayShort, istToday, type DateKey } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { CUSTOMER_NOTES_MAX, getCustomerProfile } from "@/server/admin/customers";
+import { getAdminScope } from "@/server/admin/locations";
 import { getCatalog } from "@/server/catalog";
 
 export const metadata: Metadata = { title: "Customer" };
@@ -35,17 +36,18 @@ export const metadata: Metadata = { title: "Customer" };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export default async function CustomerPage({ params }: PageProps<"/admin/customers/[id]">) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const [customer, catalog] = await Promise.all([getCustomerProfile(id), getCatalog()]);
+  const [customer, catalog, scope] = await Promise.all([getCustomerProfile(id), getCatalog(), getAdminScope(user)]);
   if (!customer) notFound();
 
   const today = istToday();
   const thisYear = today.slice(0, 4);
   const dateLabel = (date: DateKey) => formatDate(date, { year: !date.startsWith(thisYear) });
   const { stats } = customer;
-  const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
+  const nextStudio = customer.upcoming.find((b) => b.id === stats.next?.id)?.location;
+  const artists = catalog.staff.map(({ id, name, serviceIds, locationIds }) => ({ id, name, serviceIds, locationIds }));
   const booked = stats.visits + stats.noShows;
   const pastCount = customer.totalBookings - customer.upcoming.length;
   const phoneE164 = toE164(customer.phone);
@@ -177,9 +179,11 @@ export default async function CustomerPage({ params }: PageProps<"/admin/custome
                 footer={
                   <>
                     With <StatEm>{stats.next.staffName}</StatEm>
+                    {scope.several && nextStudio && ` at ${nextStudio.name}`}
                   </>
                 }
-                href={`/admin/today?date=${stats.next.date}&booking=${stats.next.id}`}
+                // Another studio's calendar isn't theirs to open; the booking is in the list below.
+                href={scope.options.some((l) => l.id === nextStudio?.id) ? `/admin/today?date=${stats.next.date}&booking=${stats.next.id}` : undefined}
               />
             ) : (
               <Stat icon={CalendarClock} tone="blue" label="Next booking" description="Coming up" value="None" unit="nothing booked" footer="Nothing coming up" />

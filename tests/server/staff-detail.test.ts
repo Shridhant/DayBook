@@ -3,7 +3,7 @@ import { sql } from "@/lib/db";
 import { addDays, fromIst, istToday, timeToMinutes, weekdayOf } from "@/lib/time";
 import { applyBookingAction, createAdminBooking } from "@/server/admin/bookings";
 import { getStaffDetail } from "@/server/admin/staff-admin";
-import { cleanupBookingEvents, testSql } from "../helpers/test-db";
+import { cleanupBookingEvents, MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /** The artist page's "Next 7 days" and "Coming up", against the TEST database. Uses today+13. */
 
@@ -15,7 +15,7 @@ const ids: Record<string, string> = {};
 
 beforeAll(async () => {
   await testSql`insert into opening_hours (weekday, opens_at, closes_at) values (${WEEKDAY}, '11:00', '20:00')
-                on conflict (weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
+                on conflict (location_id, weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
   const [cat] = await testSql`insert into service_categories (name, slug) values ('SD', ${`${tag}-cat`}) returning id`;
   const [gel] = await testSql`insert into services (category_id, name, slug, price_paise, duration_min)
                               values (${cat.id}, 'Gel', ${`${tag}-gel`}, 120000, 60) returning id`;
@@ -42,6 +42,7 @@ afterAll(async () => {
 
 const book = (time: string) =>
   createAdminBooking({
+    locationId: MAIN_STUDIO,
     serviceIds: [ids.gel],
     staffId: ids.a,
     date: DATE,

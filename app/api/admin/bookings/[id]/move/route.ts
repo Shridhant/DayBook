@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isDateKey } from "@/lib/time";
 import { AdminError, adminRoute, FRONT_DESK } from "@/server/admin/http";
 import { AdminBookingError, moveBookingByAdmin } from "@/server/admin/bookings";
+import { assertBookingAccess } from "@/server/admin/locations";
 import { sendQueuedEmailsSoon } from "@/server/email";
 
 /** POST /api/admin/bookings/:id/move { date, startMinutes, staffId } — the front desk moves a confirmed booking. */
@@ -20,7 +21,8 @@ const STATUS: Record<AdminBookingError["code"], number> = {
   slot_taken: 409,
 };
 
-export const POST = adminRoute({ roles: FRONT_DESK, body: bodySchema }, async ({ body, params }) => {
+export const POST = adminRoute({ roles: FRONT_DESK, body: bodySchema }, async ({ body, params, user }) => {
+  await assertBookingAccess(user, params.id);
   try {
     const booking = await moveBookingByAdmin(params.id, body);
     sendQueuedEmailsSoon(); // the customer's new time and calendar invite

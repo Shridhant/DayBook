@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "@/lib/db";
 import { addDays, formatTime, istToday, weekdayOf } from "@/lib/time";
 import { AvailabilityError, getAvailability } from "@/server/availability-query";
-import { testSql } from "../helpers/test-db";
+import { MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /**
  * Integration test for the SQL loader against the TEST database (vitest.config swaps DATABASE_URL).
@@ -18,7 +18,7 @@ beforeAll(async () => {
   expect(new URL(process.env.DATABASE_URL ?? "").pathname).toBe("/daybook_test");
 
   await testSql`insert into opening_hours (weekday, opens_at, closes_at) values (${WEEKDAY}, '11:00', '20:00')
-                on conflict (weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
+                on conflict (location_id, weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
   const [cat] = await testSql`insert into service_categories (name, slug) values ('AV', ${`${tag}-cat`}) returning id`;
   const [gel] = await testSql`insert into services (category_id, name, slug, price_paise, duration_min)
                               values (${cat.id}, 'Gel', ${`${tag}-gel`}, 120000, 60) returning id`;
@@ -61,7 +61,7 @@ const labels = (r: Awaited<ReturnType<typeof getAvailability>>) => r.slots.map((
 
 describe("getAvailability (database)", () => {
   it("sums durations and only uses technicians qualified for every service", async () => {
-    const both = await getAvailability({ date: DATE, serviceIds: [ids.gel, ids.art] });
+    const both = await getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.gel, ids.art] });
     expect(both.durationMin).toBe(105);
     // Only tech A does both, and A is busy 16:00–17:00, so a 105-min slot can't start 14:30–16:45.
     expect(labels(both)).toContain("2:15 pm"); // ends 4:00 pm
@@ -71,31 +71,31 @@ describe("getAvailability (database)", () => {
   });
 
   it("falls back to another technician for 'Any available'", async () => {
-    const gel = await getAvailability({ date: DATE, serviceIds: [ids.gel] });
+    const gel = await getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.gel] });
     expect(labels(gel)).toContain("4:00 pm"); // A is busy, B is free
     const slot = gel.slots.find((s) => formatTime(s.minutes) === "4:00 pm");
     expect(slot?.staffIds).toEqual([ids.b]);
   });
 
   it("restricts to a chosen technician", async () => {
-    const onlyA = await getAvailability({ date: DATE, serviceIds: [ids.gel], staffId: ids.a });
+    const onlyA = await getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.gel], staffId: ids.a });
     expect(labels(onlyA)).not.toContain("4:00 pm");
     expect(labels(onlyA)).toContain("12:00 pm"); // the cancelled booking doesn't block
   });
 
   it("rejects inactive or unknown services and unqualified technicians", async () => {
-    await expect(getAvailability({ date: DATE, serviceIds: [ids.off] })).rejects.toMatchObject({ code: "unknown_service" });
+    await expect(getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.off] })).rejects.toMatchObject({ code: "unknown_service" });
     await expect(
-      getAvailability({ date: DATE, serviceIds: [ids.art], staffId: ids.b }),
+      getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.art], staffId: ids.b }),
     ).rejects.toMatchObject({ code: "staff_not_qualified" });
     await expect(
-      getAvailability({ date: DATE, serviceIds: [ids.gel], staffId: "01900000-0000-7000-8000-000000000000" }),
+      getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.gel], staffId: "01900000-0000-7000-8000-000000000000" }),
     ).rejects.toBeInstanceOf(AvailabilityError);
   });
 
   it("closes the day when there is a salon closure", async () => {
     await testSql`insert into salon_closures (date, reason) values (${DATE}, 'Test holiday')`;
-    const closed = await getAvailability({ date: DATE, serviceIds: [ids.gel] });
+    const closed = await getAvailability({ locationId: MAIN_STUDIO, date: DATE, serviceIds: [ids.gel] });
     expect(closed.closedReason).toBe("closed");
     expect(closed.slots).toEqual([]);
     await testSql`delete from salon_closures where date = ${DATE}`;

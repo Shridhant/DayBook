@@ -18,6 +18,8 @@ export const authSchemaOptions = {
     additionalFields: {
       role: { type: "string", required: true, defaultValue: "staff", input: false, fieldName: "role" },
       staffId: { type: "string", required: false, input: false, fieldName: "staff_id" },
+      /** Front desk only: the one studio they work at; null = every studio (AGENTS.md §8). */
+      locationId: { type: "string", required: false, input: false, fieldName: "location_id" },
       active: { type: "boolean", required: true, defaultValue: true, input: false, fieldName: "active" },
     },
   },

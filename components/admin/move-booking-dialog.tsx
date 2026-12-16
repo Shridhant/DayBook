@@ -15,7 +15,13 @@ import { CLOSED_TEXT } from "./booking-ui";
 import { useAdminSlots } from "./use-admin-slots";
 
 /** An artist the booking could move to. */
-export type MoveArtist = { id: string; name: string; serviceIds: string[] };
+export type MoveArtist = {
+  id: string;
+  name: string;
+  serviceIds: string[];
+  /** Studios they work at; left out when the list is already one studio's. */
+  locationIds?: string[];
+};
 
 export type MoveRequest = { date: string; startMinutes: number; staffId: string };
 
@@ -64,9 +70,11 @@ export function MoveBookingDialog({
 
   const serviceIds = [...new Set(booking.items.flatMap((i) => (i.serviceId ? [i.serviceId] : [])))];
   const serviceGone = booking.items.some((i) => !i.serviceId);
-  const qualified = artists.filter((a) => serviceIds.every((id) => a.serviceIds.includes(id)));
+  // A move stays at the booking's studio: another studio may charge differently.
+  const here = artists.filter((a) => !a.locationIds || a.locationIds.includes(booking.location.id) || a.id === booking.staffId);
+  const qualified = here.filter((a) => serviceIds.every((id) => a.serviceIds.includes(id)));
   const times = useAdminSlots(
-    open && !serviceGone && isDateKey(date) ? { date, serviceIds, staffId, ignoreBookingId: booking.id, refresh } : null,
+    open && !serviceGone && isDateKey(date) ? { locationId: booking.location.id, date, serviceIds, staffId, ignoreBookingId: booking.id, refresh } : null,
   );
   const isCurrent = (minutes: number) => date === booking.date && staffId === booking.staffId && minutes === booking.startMin;
 

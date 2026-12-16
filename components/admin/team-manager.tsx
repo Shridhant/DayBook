@@ -10,8 +10,10 @@ import { Field, Input } from "@/components/ui/input";
 import { MenuItem, Select, type SelectOption } from "@/components/ui/menu";
 import { useToast } from "@/components/ui/toast";
 import { formatDate, formatInstantTime, toIst } from "@/lib/time";
+import type { LocationOption } from "@/server/admin/locations";
 import type { StaffListItem } from "@/server/admin/staff-admin";
 import type { TeamMember } from "@/server/admin/team";
+import { studioLabel } from "./location-switcher";
 import { adminFetch, RowActions, useMutation } from "./admin-kit";
 
 const ROLE = { owner: "Owner", receptionist: "Front desk", staff: "Artist" } as const;
@@ -50,15 +52,27 @@ function PasswordInput({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
-export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]; staff: StaffListItem[]; currentUserId: string }) {
+/** `studios`: with several, a front desk login can be kept to one. Empty for a one-studio salon. */
+export function TeamManager({
+  team,
+  staff,
+  studios,
+  currentUserId,
+}: {
+  team: TeamMember[];
+  staff: StaffListItem[];
+  studios: LocationOption[];
+  currentUserId: string;
+}) {
   const { run, busy } = useMutation();
-  const [adding, setAdding] = useState<{ name: string; email: string; role: Role; password: string; staffId: string } | null>(null);
-  const [roleFor, setRoleFor] = useState<{ member: TeamMember; role: Role; staffId: string } | null>(null);
+  const [adding, setAdding] = useState<{ name: string; email: string; role: Role; password: string; staffId: string; locationId: string } | null>(null);
+  const [roleFor, setRoleFor] = useState<{ member: TeamMember; role: Role; staffId: string; locationId: string } | null>(null);
   const [passwordFor, setPasswordFor] = useState<{ member: TeamMember; password: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const linkedStaff = new Set(team.map((m) => m.staffId).filter(Boolean));
   const freeStaff = (keep?: string | null) => staff.filter((s) => !linkedStaff.has(s.id) || s.id === keep);
+  const studioOptions = [{ value: "", label: "All studios" }, ...studios.map((l) => ({ value: l.id, label: studioLabel(l) }))];
   const fail = (e: Error) => {
     setError(e.message);
     throw e;
@@ -68,7 +82,7 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
     if (!adding) return;
     setError(null);
     const ok = await run(
-      () => adminFetch("/api/admin/team", { method: "POST", body: { ...adding, staffId: adding.role === "staff" && adding.staffId ? adding.staffId : null } }).catch(fail),
+      () => adminFetch("/api/admin/team", { method: "POST", body: { ...adding, staffId: adding.role === "staff" && adding.staffId ? adding.staffId : null, locationId: adding.role === "receptionist" && adding.locationId ? adding.locationId : null } }).catch(fail),
       `${adding.name} can now sign in`,
     );
     if (ok) setAdding(null);
@@ -81,7 +95,7 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
           variant="primary"
           onClick={() => {
             setError(null);
-            setAdding({ name: "", email: "", role: "receptionist", password: generatePassword(), staffId: "" });
+            setAdding({ name: "", email: "", role: "receptionist", password: generatePassword(), staffId: "", locationId: "" });
           }}
         >
           <Plus /> Add person
@@ -118,6 +132,7 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
                   </td>
                   <td className="td whitespace-nowrap">
                     {ROLE[m.role]}
+                    {studios.length > 0 && m.role === "receptionist" && <span className="block text-xs text-muted">{m.locationName ?? "All studios"}</span>}
                     {m.staffName && <span className="block text-xs text-muted">{m.staffName}</span>}
                   </td>
                   <td className="td whitespace-nowrap text-muted tabular-nums">
@@ -132,10 +147,10 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
                             <MenuItem
                               onSelect={() => {
                                 setError(null);
-                                setRoleFor({ member: m, role: m.role, staffId: m.staffId ?? "" });
+                                setRoleFor({ member: m, role: m.role, staffId: m.staffId ?? "", locationId: m.locationId ?? "" });
                               }}
                             >
-                              <ShieldCheck /> Change role
+                              <ShieldCheck /> Change role{studios.length > 0 && " or studio"}
                             </MenuItem>
                           )}
                           <MenuItem
@@ -205,6 +220,11 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
               <Field label="Role" hint={ROLE_HINT[adding.role]} className="sm:col-span-2">
                 <Select<Role> value={adding.role} onValueChange={(role) => setAdding({ ...adding, role })} options={ROLE_OPTIONS} />
               </Field>
+              {adding.role === "receptionist" && studios.length > 0 && (
+                <Field label="Studio" hint="Bookings, calendar and drawer of this studio only" className="sm:col-span-2">
+                  <Select value={adding.locationId} onValueChange={(locationId) => setAdding({ ...adding, locationId })} options={studioOptions} />
+                </Field>
+              )}
               {adding.role === "staff" && (
                 <Field label="Artist profile" className="sm:col-span-2">
                   <Select
@@ -244,7 +264,7 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
                       () =>
                         adminFetch(`/api/admin/team/${roleFor.member.id}`, {
                           method: "PATCH",
-                          body: { role: roleFor.role, staffId: roleFor.role === "staff" ? roleFor.staffId || null : null },
+                          body: { role: roleFor.role, staffId: roleFor.role === "staff" ? roleFor.staffId || null : null, locationId: roleFor.role === "receptionist" ? roleFor.locationId || null : null },
                         }).catch(fail),
                       "Role updated",
                     );
@@ -259,6 +279,11 @@ export function TeamManager({ team, staff, currentUserId }: { team: TeamMember[]
             <Field label="Role" hint={ROLE_HINT[roleFor.role]}>
               <Select<Role> value={roleFor.role} onValueChange={(role) => setRoleFor({ ...roleFor, role })} options={ROLE_OPTIONS} />
             </Field>
+            {roleFor.role === "receptionist" && studios.length > 0 && (
+              <Field label="Studio" hint="Bookings, calendar and drawer of this studio only">
+                <Select value={roleFor.locationId} onValueChange={(locationId) => setRoleFor({ ...roleFor, locationId })} options={studioOptions} />
+              </Field>
+            )}
             {roleFor.role === "staff" && (
               <Field label="Artist profile">
                 <Select

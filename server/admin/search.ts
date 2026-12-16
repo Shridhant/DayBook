@@ -17,6 +17,7 @@ export type SearchBooking = {
   customerName: string;
   customerPhone: string;
   staffName: string;
+  locationName: string;
   services: string;
 };
 
@@ -36,7 +37,8 @@ const BOOKING_LIMIT = 6;
 const CUSTOMER_LIMIT = 4;
 
 /** Needs 2+ characters. 4+ digits search phone numbers; anything else names and booking codes. */
-export async function searchAdmin(query: string, now = new Date()): Promise<SearchResults> {
+/** `locationId`: bookings at one studio only (a front desk login kept to it); customers are shared. */
+export async function searchAdmin(query: string, locationId: string | null = null, now = new Date()): Promise<SearchResults> {
   const q = query.trim();
   if (q.length < 2) return { bookings: [], customers: [] };
 
@@ -47,11 +49,11 @@ export async function searchAdmin(query: string, now = new Date()): Promise<Sear
   const todayStart = istDayRange(istToday(now)).start;
 
   const [bookings, customers] = await Promise.all([
-    sql<{ id: string; code: string; status: BookingStatus; starts_at: Date; customer_name: string; customer_phone: string; staff_name: string; services: string | null }[]>`
-      select b.id, b.code, b.status, b.starts_at, c.name as customer_name, c.phone as customer_phone, st.name as staff_name,
+    sql<{ id: string; code: string; status: BookingStatus; starts_at: Date; customer_name: string; customer_phone: string; staff_name: string; location_name: string; services: string | null }[]>`
+      select b.id, b.code, b.status, b.starts_at, c.name as customer_name, c.phone as customer_phone, st.name as staff_name, lo.name as location_name,
              (select string_agg(i.name_snapshot, ', ' order by i.position) from booking_items i where i.booking_id = b.id) as services
-      from bookings b join customers c on c.id = b.customer_id join staff st on st.id = b.staff_id
-      where b.status <> 'expired' and not (b.status = 'pending' and b.hold_expires_at <= now())
+      from bookings b join customers c on c.id = b.customer_id join staff st on st.id = b.staff_id join locations lo on lo.id = b.location_id
+      where ${locationId ? sql`b.location_id = ${locationId} and` : sql``} b.status <> 'expired' and not (b.status = 'pending' and b.hold_expires_at <= now())
         and ${byPhone ? sql`(c.phone like ${phoneLike} or b.code ilike ${like})` : sql`(c.name ilike ${like} or b.code ilike ${like})`}
       -- An exact code first; then what's coming up (soonest first); then the past (latest first).
       order by upper(b.code) = upper(${q}) desc,
@@ -82,6 +84,7 @@ export async function searchAdmin(query: string, now = new Date()): Promise<Sear
         customerName: b.customer_name,
         customerPhone: b.customer_phone,
         staffName: b.staff_name,
+        locationName: b.location_name,
         services: b.services ?? "",
       };
     }),

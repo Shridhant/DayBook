@@ -20,7 +20,11 @@ export type AdminService = {
   sortOrder: number;
   staffIds: string[];
   imagePath: string | null;
+  /** Studios that charge their own price, in paise; the rest charge `pricePaise`. */
+  locationPrices: LocationPrice[];
 };
+
+export type LocationPrice = { locationId: string; pricePaise: number };
 
 export type AdminCategory = { id: string; name: string; sortOrder: number; serviceCount: number; imagePath: string | null };
 
@@ -32,9 +36,11 @@ export async function listServicesAdmin(): Promise<{ categories: AdminCategory[]
     sql<
       { id: string; category_id: string; name: string; description: string | null; price_paise: number; price_is_from: boolean;
         duration_min: number; booking_amount_override_paise: number | null; active: boolean; sort_order: number; staff_ids: string[] | null;
-        image_path: string | null }[]
+        image_path: string | null; location_prices: LocationPrice[] | null }[]
     >`
-      select s.*, (select array_agg(ss.staff_id) from staff_services ss where ss.service_id = s.id) as staff_ids
+      select s.*, (select array_agg(ss.staff_id) from staff_services ss where ss.service_id = s.id) as staff_ids,
+             (select json_agg(json_build_object('locationId', lp.location_id, 'pricePaise', lp.price_paise))
+              from service_location_prices lp where lp.service_id = s.id) as location_prices
       from services s order by s.sort_order, s.name`,
   ]);
   return {
@@ -52,6 +58,7 @@ export async function listServicesAdmin(): Promise<{ categories: AdminCategory[]
       sortOrder: s.sort_order,
       staffIds: s.staff_ids ?? [],
       imagePath: s.image_path,
+      locationPrices: s.location_prices ?? [],
     })),
   };
 }
@@ -68,6 +75,8 @@ export type ServiceInput = {
   /** Artists who can do this service; replaces the current list. */
   staffIds: string[];
   imagePath: string | null;
+  /** Replaces the current list; a price equal to `pricePaise` is dropped, so it follows the menu. */
+  locationPrices: LocationPrice[];
 };
 
 async function assertCategory(categoryId: string) {
@@ -78,6 +87,14 @@ async function assertCategory(categoryId: string) {
 async function writeServiceStaff(tx: TransactionSql, serviceId: string, staffIds: string[]) {
   await tx`delete from staff_services where service_id = ${serviceId}`;
   if (staffIds.length) await tx`insert into staff_services ${tx(staffIds.map((staff_id) => ({ staff_id, service_id: serviceId })))}`;
+}
+
+async function writeLocationPrices(tx: TransactionSql, serviceId: string, input: ServiceInput) {
+  await tx`delete from service_location_prices where service_id = ${serviceId}`;
+  const own = input.locationPrices.filter((p) => p.pricePaise !== input.pricePaise);
+  if (own.length) {
+    await tx`insert into service_location_prices ${tx(own.map((p) => ({ service_id: serviceId, location_id: p.locationId, price_paise: p.pricePaise })))}`;
+  }
 }
 
 export async function createService(input: ServiceInput): Promise<{ id: string }> {
@@ -92,6 +109,7 @@ export async function createService(input: ServiceInput): Promise<{ id: string }
               (select coalesce(max(sort_order), 0) + 1 from services where category_id = ${input.categoryId}))
       returning id`;
     await writeServiceStaff(tx, row.id, input.staffIds);
+    await writeLocationPrices(tx, row.id, input);
     return row.id;
   });
   refreshPublic("catalog");
@@ -112,6 +130,7 @@ export async function updateService(id: string, input: ServiceInput) {
         active = ${input.active}, image_path = ${input.imagePath}
       where id = ${id}`;
     await writeServiceStaff(tx, id, input.staffIds);
+    await writeLocationPrices(tx, id, input);
   });
   if (current.image_path !== input.imagePath) await deleteUpload(current.image_path);
   refreshPublic("catalog");

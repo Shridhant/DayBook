@@ -11,6 +11,9 @@ if (!url || !new URL(url).pathname.endsWith("_test")) {
 
 export const testSql = postgres(url, { max: 4, onnotice: () => {} });
 
+/** The salon's first studio: where fixtures that don't name a studio go (`default_location_id()`). */
+export const [{ id: MAIN_STUDIO }] = await testSql<{ id: string }[]>`select default_location_id() as id`;
+
 class Rollback extends Error {}
 
 /** Runs `fn` in a transaction that is always rolled back, so tests leave no data behind. */

@@ -23,6 +23,8 @@ export type StaffBooking = {
   endsAt: string;
   customer: { name: string; phone: string | null };
   items: { name: string; durationMin: number }[];
+  /** Which studio, when the salon has several. */
+  studio: string | null;
   notes: string | null;
   /** What the technician can do right now (computed on the server at render time). */
   actions: StaffAction[];
@@ -31,33 +33,48 @@ export type StaffBooking = {
 export type StaffDay = {
   date: DateKey;
   /** IST minutes since midnight. */
-  shifts: { start: number; end: number }[];
+  shifts: { start: number; end: number; studio: string | null }[];
   leave: { start: number; end: number }[];
   closureReason: string | null;
   bookings: StaffBooking[];
 };
 
+/** The studio's name (`lo`), only when the salon has several. */
+const studioName = sql`case when (select count(*) from locations) > 1 then lo.name end`;
+
 export async function getStaffDay(staffId: string, date: DateKey, now = new Date()): Promise<StaffDay> {
   const day = istDayRange(date);
   const [[settings], shifts, leave, [closure], rows] = await Promise.all([
     sql<{ show_customer_phone_to_staff: boolean }[]>`select show_customer_phone_to_staff from settings`,
-    sql<{ starts_at: string; ends_at: string }[]>`
-      select starts_at, ends_at from staff_shifts where staff_id = ${staffId} and weekday = ${weekdayOf(date)} order by starts_at`,
+    sql<{ starts_at: string; ends_at: string; studio: string | null }[]>`
+      select sh.starts_at, sh.ends_at, ${studioName} as studio from staff_shifts sh join locations lo on lo.id = sh.location_id
+      where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)} order by sh.starts_at`,
     sql<{ starts_at: Date; ends_at: Date }[]>`
       select starts_at, ends_at from staff_leave
       where staff_id = ${staffId} and status = 'approved' and starts_at < ${day.end} and ends_at > ${day.start}`,
-    sql<{ reason: string | null }[]>`select reason from salon_closures where date = ${date}`,
+    // Closed for them: every studio, or all the studios they work at that day.
+    sql<{ reason: string | null }[]>`
+      select c.reason from salon_closures c
+      where c.date = ${date}
+        and (c.location_id is null
+             or not exists (select 1 from staff_shifts sh where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)}
+                            and sh.location_id not in (select location_id from salon_closures
+                                                       where date = ${date} and location_id is not null))
+                and exists (select 1 from staff_shifts sh where sh.staff_id = ${staffId} and sh.weekday = ${weekdayOf(date)}
+                            and sh.location_id = c.location_id))
+      order by c.location_id nulls first limit 1`,
     sql<
       {
         id: string; code: string; status: BookingStatus; source: StaffBooking["source"]; starts_at: Date; ends_at: Date;
-        customer_name: string; customer_phone: string; notes: string | null; items: StaffBooking["items"] | null; billed: boolean;
+        customer_name: string; customer_phone: string; notes: string | null; items: StaffBooking["items"] | null; studio: string | null; billed: boolean;
       }[]
     >`
       select b.id, b.code, b.status, b.source, b.starts_at, b.ends_at, c.name as customer_name, c.phone as customer_phone, b.notes,
              (select json_agg(json_build_object('name', i.name_snapshot, 'durationMin', i.duration_snapshot_min) order by i.position)
               from booking_items i where i.booking_id = b.id) as items,
+             ${studioName} as studio,
              exists (select 1 from bills bl where bl.booking_id = b.id and bl.status = 'closed') as billed
-      from bookings b join customers c on c.id = b.customer_id
+      from bookings b join customers c on c.id = b.customer_id join locations lo on lo.id = b.location_id
       where b.staff_id = ${staffId} and b.status in ('confirmed', 'completed', 'no_show')
         and b.starts_at >= ${day.start} and b.starts_at < ${day.end}
       order by b.starts_at`,
@@ -70,7 +87,7 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
 
   return {
     date,
-    shifts: shifts.map((s) => ({ start: timeToMinutes(s.starts_at), end: timeToMinutes(s.ends_at) })),
+    shifts: shifts.map((s) => ({ start: timeToMinutes(s.starts_at), end: timeToMinutes(s.ends_at), studio: s.studio })),
     leave: leave.map((l) => clip(l.starts_at, l.ends_at)),
     closureReason: closure ? (closure.reason ?? "Closed") : null,
     bookings: rows.map((r) => ({
@@ -83,6 +100,7 @@ export async function getStaffDay(staffId: string, date: DateKey, now = new Date
       // Hidden unless the owner allows it in Settings (AGENTS.md §8).
       customer: { name: r.customer_name, phone: settings.show_customer_phone_to_staff ? r.customer_phone : null },
       items: r.items ?? [],
+      studio: r.studio,
       notes: r.notes,
       // A billed visit stays done: undoing it is the owner's call (void the bill).
       actions: staffActions(r.status, r.starts_at, now).filter((a) => !(a === "reopen" && r.billed)),

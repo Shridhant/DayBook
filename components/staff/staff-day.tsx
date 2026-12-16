@@ -14,7 +14,9 @@ import { formatDuration, formatInstantTime, formatTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { StaffBooking, StaffDay } from "@/server/staff-portal";
 
-const ranges = (list: { start: number; end: number }[]) => list.map((r) => `${formatTime(r.start)} – ${formatTime(r.end % 1440)}`).join(", ");
+/** "11:00 am – 4:00 pm at Safdarjung, …"; the studio only when the salon has several. */
+const ranges = (list: { start: number; end: number; studio?: string | null }[]) =>
+  list.map((r) => `${formatTime(r.start)} – ${formatTime(r.end % 1440)}${r.studio ? ` at ${r.studio}` : ""}`).join(", ");
 
 /** One line about the technician's day: shift, leave, or closure. */
 function DaySummary({ day }: { day: StaffDay }) {
@@ -78,7 +80,10 @@ function BookingCard({ booking: b }: { booking: StaffBooking }) {
           <p className="text-[15px] font-semibold tabular-nums">
             {formatInstantTime(start)} – {formatInstantTime(end)}
           </p>
-          <p className="text-xs text-muted">{formatDuration(minutes)}</p>
+          <p className="text-xs text-muted">
+            {formatDuration(minutes)}
+            {b.studio && ` · ${b.studio}`}
+          </p>
         </div>
         <StatusPill tone={STATUS_TONE[b.status]}>{STATUS_LABEL[b.status]}</StatusPill>
       </div>

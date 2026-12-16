@@ -18,14 +18,18 @@ export type TeamMember = {
   active: boolean;
   staffId: string | null;
   staffName: string | null;
+  /** Front desk: the one studio they're kept to; null = every studio. */
+  locationId: string | null;
+  locationName: string | null;
   lastActiveAt: string | null;
 };
 
 export async function listTeam(): Promise<TeamMember[]> {
   return sql<TeamMember[]>`
     select u.id, u.name, u.email, u.role, u.active, u.staff_id as "staffId", st.name as "staffName",
+           u.location_id as "locationId", lo.name as "locationName",
            (select to_json(max(s.updated_at)) #>> '{}' from sessions s where s.user_id = u.id) as "lastActiveAt"
-    from users u left join staff st on st.id = u.staff_id
+    from users u left join staff st on st.id = u.staff_id left join locations lo on lo.id = u.location_id
     order by u.active desc, case u.role when 'owner' then 0 when 'receptionist' then 1 else 2 end, u.name`;
 }
 
@@ -37,15 +41,30 @@ async function assertStaffLink(role: StaffRole, staffId: string | null | undefin
   if (taken) throw new AdminError(409, "staff_linked", "That artist already has a login.", "staffId");
 }
 
-export async function createTeamMember(input: { name: string; email: string; role: StaffRole; password: string; staffId?: string | null }) {
+async function assertStudio(locationId: string | null) {
+  if (!locationId) return;
+  const [row] = await sql`select 1 from locations where id = ${locationId}`;
+  if (!row) throw new AdminError(400, "invalid_request", "Choose a studio.", "locationId");
+}
+
+export async function createTeamMember(input: {
+  name: string;
+  email: string;
+  role: StaffRole;
+  password: string;
+  staffId?: string | null;
+  locationId?: string | null;
+}) {
   const email = input.email.trim().toLowerCase();
   const [existing] = await sql`select 1 from users where email = ${email}`;
   if (existing) throw new AdminError(409, "email_taken", "Someone already uses that email.", "email");
   await assertStaffLink(input.role, input.staffId);
+  const locationId = input.role === "receptionist" ? (input.locationId ?? null) : null;
+  await assertStudio(locationId);
 
   const ctx = await auth.$context;
   const user = await ctx.internalAdapter.createUser(
-    { name: input.name, email, emailVerified: true, role: input.role, active: true, staffId: input.role === "staff" ? input.staffId ?? null : null },
+    { name: input.name, email, emailVerified: true, role: input.role, active: true, staffId: input.role === "staff" ? input.staffId ?? null : null, locationId },
     { method: "admin" },
   );
   await ctx.internalAdapter.linkAccount({
@@ -60,10 +79,10 @@ export async function createTeamMember(input: { name: string; email: string; rol
 export async function updateTeamMember(
   actorId: string,
   id: string,
-  input: { name?: string; role?: StaffRole; active?: boolean; staffId?: string | null },
+  input: { name?: string; role?: StaffRole; active?: boolean; staffId?: string | null; locationId?: string | null },
 ) {
-  const [target] = await sql<{ id: string; role: StaffRole; active: boolean; staff_id: string | null }[]>`
-    select id, role, active, staff_id from users where id = ${id}`;
+  const [target] = await sql<{ id: string; role: StaffRole; active: boolean; staff_id: string | null; location_id: string | null }[]>`
+    select id, role, active, staff_id, location_id from users where id = ${id}`;
   if (!target) throw notFound("Team member");
   const [{ owners }] = await sql<{ owners: number }[]>`select count(*)::int as owners from users where role = 'owner' and active`;
 
@@ -78,9 +97,11 @@ export async function updateTeamMember(
   const role = input.role ?? target.role;
   const staffId = role === "staff" ? (input.staffId === undefined ? target.staff_id : input.staffId) : null;
   await assertStaffLink(role, staffId, id);
+  const locationId = role === "receptionist" ? (input.locationId === undefined ? target.location_id : input.locationId) : null;
+  await assertStudio(locationId);
 
   await sql`
-    update users set name = coalesce(${input.name ?? null}, name), role = ${role}, staff_id = ${staffId},
+    update users set name = coalesce(${input.name ?? null}, name), role = ${role}, staff_id = ${staffId}, location_id = ${locationId},
       active = coalesce(${input.active ?? null}, active), updated_at = now()
     where id = ${id}`;
 

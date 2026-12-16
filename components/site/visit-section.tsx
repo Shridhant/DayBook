@@ -1,15 +1,17 @@
 "use client";
 
-import { MapPin, MessageCircle, Navigation, Phone } from "lucide-react";
+import { CalendarPlus, MapPin, MessageCircle, Navigation, Phone } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section";
 import { Reveal } from "@/components/ui/reveal";
-import { site, telLink, whatsappLink } from "@/lib/site";
+import { Tabs } from "@/components/ui/tabs";
+import { telLink, whatsappLink } from "@/lib/site";
 import { formatTime, istToday, weekdayOf, type Weekday } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
 import { cn } from "@/lib/utils";
-import type { Catalog } from "@/server/catalog";
+import type { CatalogLocation } from "@/server/catalog";
 
 // Monday-first, as people read a week.
 const WEEK: { day: Weekday; label: string }[] = [
@@ -22,48 +24,80 @@ const WEEK: { day: Weekday; label: string }[] = [
   { day: 0, label: "Sunday" },
 ];
 
-/** DESIGN.md §11.3 (8): hours (today highlighted), contact buttons, lazy map. */
-export function VisitSection({ openingHours }: { openingHours: Catalog["openingHours"] }) {
+/**
+ * DESIGN.md §11.3 (8): hours (today highlighted), contact buttons, lazy map. With several studios,
+ * tabs pick whose details show, and each has its own booking link.
+ */
+export function VisitSection({ locations }: { locations: CatalogLocation[] }) {
+  const several = locations.length > 1;
+  const [picked, setPicked] = useState(locations[0]?.id ?? "");
+  const location = locations.find((l) => l.id === picked) ?? locations[0];
   const isClient = useIsClient();
   const today = isClient ? weekdayOf(istToday()) : null; // time-dependent, so client only
-  const whatsapp = whatsappLink("Hi! I'd like to know more about booking.");
-  const tel = telLink();
+  if (!location) return null;
+
+  const { address, mapsUrl, phone, whatsapp: number } = location.contact;
+  const whatsapp = whatsappLink(`Hi! I'd like to know more about booking${several ? ` at ${location.name}` : ""}.`, number);
+  const tel = telLink(phone);
 
   return (
     <PageSection id="visit" className="scroll-mt-16">
       <SectionHeader
         eyebrow="Visit"
         title={
-          <>
-            Come say hi, <Muted>or call ahead.</Muted>
-          </>
+          several ? (
+            <>
+              Find your studio, <Muted>or call ahead.</Muted>
+            </>
+          ) : (
+            <>
+              Come say hi, <Muted>or call ahead.</Muted>
+            </>
+          )
         }
       />
+      {several && (
+        <Tabs
+          label="Studios"
+          size="public"
+          className="mb-8"
+          items={locations.map((l) => ({ value: l.id, label: l.name }))}
+          value={location.id}
+          onValueChange={setPicked}
+        />
+      )}
       {/* With a map: hours and contact on the left, map on the right. Without one, the hours span
           the panel (one row of days on laptops) instead of leaving the right half empty. */}
-      <div className={cn("grid gap-10", site.address && "lg:grid-cols-2")}>
+      <div className={cn("grid gap-10", address && "lg:grid-cols-2")} role={several ? "tabpanel" : undefined}>
         <Reveal>
-          {site.address && (
+          {address && (
             <p className="flex items-start gap-3 text-[17px]">
               <MapPin aria-hidden className="mt-1 size-5 shrink-0 text-accent-hover" />
-              {site.address}
+              {address}
             </p>
           )}
 
-          <OpeningHours openingHours={openingHours} today={today} across={!site.address} className={cn(site.address && "mt-6")} />
+          <OpeningHours openingHours={location.openingHours} today={today} across={!address} className={cn(address && "mt-6")} />
 
-          {(whatsapp || tel || site.mapsUrl) && (
+          {(several || whatsapp || tel || mapsUrl) && (
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              {whatsapp && (
+              {several && (
                 <Button asChild variant="primary" size="pub-md">
+                  <Link href={`/book?studio=${location.slug}`}>
+                    <CalendarPlus /> Book at {location.name}
+                  </Link>
+                </Button>
+              )}
+              {whatsapp && (
+                <Button asChild variant={several ? undefined : "primary"} size="pub-md">
                   <a href={whatsapp} target="_blank" rel="noopener noreferrer">
                     <MessageCircle /> WhatsApp us
                   </a>
                 </Button>
               )}
-              {site.mapsUrl && (
+              {mapsUrl && (
                 <Button asChild size="pub-md">
-                  <a href={site.mapsUrl} target="_blank" rel="noopener noreferrer">
+                  <a href={mapsUrl} target="_blank" rel="noopener noreferrer">
                     <Navigation /> Get directions
                   </a>
                 </Button>
@@ -79,9 +113,9 @@ export function VisitSection({ openingHours }: { openingHours: Catalog["openingH
           )}
         </Reveal>
 
-        {site.address && (
+        {address && (
           <Reveal delay={0.15} className="lg:h-full">
-            <LazyMap address={site.address} />
+            <LazyMap key={location.id} address={address} />
           </Reveal>
         )}
       </div>
@@ -99,7 +133,7 @@ function OpeningHours({
   across,
   className,
 }: {
-  openingHours: Catalog["openingHours"];
+  openingHours: CatalogLocation["openingHours"];
   today: Weekday | null;
   across: boolean;
   className?: string;

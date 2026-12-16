@@ -40,7 +40,9 @@ import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { SIDEBAR_EVENT, SIDEBAR_KEY } from "@/lib/admin-theme";
 import { PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import type { AdminScope } from "@/server/admin/locations";
 import { CommandPaletteProvider, useCommandPalette, useSearchShortcut } from "./command-palette";
+import { AdminScopeProvider, StudioMenu, useAdminScope } from "./location-switcher";
 import { NotificationBell, NotificationsProvider } from "./notification-bell";
 import { ChangePasswordDialog } from "./change-password";
 import { useSignOut } from "./sign-out-button";
@@ -323,6 +325,40 @@ function AccountMenu({ user, rail, collapsed }: { user: ShellUser; rail: boolean
   );
 }
 
+/** The salon's name and, with several studios, the one on screen; a menu for anyone who may see more than one. */
+function BrandBlock({ brand, collapsed }: { brand: string; collapsed: boolean }) {
+  const { current, options, several } = useAdminScope();
+  const text = (
+    <span className={cn("min-w-0 flex-1 leading-tight", FADE)}>
+      <span className="block truncate text-[13px] font-semibold">{brand}</span>
+      <span className="block truncate text-[11px] text-muted">{several ? current.name : "Admin"}</span>
+    </span>
+  );
+  if (options.length < 2) {
+    return (
+      <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
+        <BrandMark size={28} />
+        {text}
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-14 shrink-0 items-center px-2">
+      <StudioMenu
+        side={collapsed ? "right" : "bottom"}
+        className={cn(
+          "flex h-11 w-full items-center gap-2.5 rounded-xl px-2 text-left outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-accent/25 data-[state=open]:bg-hover",
+          `transition-[width,background-color] duration-300 ${DRAWER_EASE} rail:w-11 motion-reduce:transition-none`,
+        )}
+      >
+        <BrandMark size={28} />
+        {text}
+        <ChevronsUpDown aria-hidden className={cn("size-4 shrink-0 text-muted", FADE)} />
+      </StudioMenu>
+    </div>
+  );
+}
+
 function SidebarBody({
   user,
   brand,
@@ -338,13 +374,7 @@ function SidebarBody({
   const collapsed = useSidebarCollapsed() && rail;
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
-        <BrandMark size={28} />
-        <div className={cn("min-w-0 flex-1 leading-tight", FADE)}>
-          <p className="truncate text-[13px] font-semibold">{brand}</p>
-          <p className="truncate text-[11px] text-muted">Admin</p>
-        </div>
-      </div>
+      <BrandBlock brand={brand} collapsed={collapsed} />
       <nav aria-label="Admin" className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto px-2 pt-1 pb-3">
         {/* The phone drawer has the bell in its top bar already. */}
         {rail && (
@@ -387,7 +417,7 @@ function SidebarTrigger() {
 }
 
 /** DESIGN.md §5 Shell: collapsible sidebar on desktop, drawer below lg. */
-export function AdminShell({ user, brand, children }: { user: ShellUser; brand: string; children: ReactNode }) {
+export function AdminShell({ user, brand, scope, children }: { user: ShellUser; brand: string; scope: AdminScope; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const collapsed = useSidebarCollapsed();
   const pages = NAV.filter((i) => !i.ownerOnly || user.role === "owner");
@@ -405,60 +435,65 @@ export function AdminShell({ user, brand, children }: { user: ShellUser; brand: 
 
   return (
     <ShellUserContext value={user}>
-      <SidebarContext value={{ collapsed }}>
-        <TooltipProvider>
-          <NotificationsProvider>
-            <CommandPaletteProvider pages={pages}>
-              <div data-admin-shell className="min-h-dvh lg:flex">
-                <aside
-                  data-rail
-                  className={cn(
-                    "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-line bg-canvas lg:block",
-                    EXPANDED_W,
-                    `sidebar-collapsed:w-[60px] transition-[width] duration-300 ${DRAWER_EASE} motion-reduce:transition-none`,
-                  )}
-                >
-                  <div className={cn("h-full", EXPANDED_W)}>
-                    <SidebarBody user={user} brand={brand} rail />
-                  </div>
-                  {/* The edge itself toggles, like a hinge. Mouse only: keyboard users have the header button and ⌘B. */}
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                    title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                    onClick={toggleSidebar}
-                    className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-ink/25"
-                  />
-                </aside>
+      <AdminScopeProvider value={scope}>
+        <SidebarContext value={{ collapsed }}>
+          <TooltipProvider>
+            <NotificationsProvider>
+              <CommandPaletteProvider pages={pages}>
+                <div data-admin-shell className="min-h-dvh lg:flex">
+                  <aside
+                    data-rail
+                    className={cn(
+                      "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-line bg-canvas lg:block",
+                      EXPANDED_W,
+                      `sidebar-collapsed:w-[60px] transition-[width] duration-300 ${DRAWER_EASE} motion-reduce:transition-none`,
+                    )}
+                  >
+                    <div className={cn("h-full", EXPANDED_W)}>
+                      <SidebarBody user={user} brand={brand} rail />
+                    </div>
+                    {/* The edge itself toggles, like a hinge. Mouse only: keyboard users have the header button and ⌘B. */}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                      title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                      onClick={toggleSidebar}
+                      className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-ink/25"
+                    />
+                  </aside>
 
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <DemoBanner admin />
-                  <div data-print-hide className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
-                    <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-                      <SheetTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label="Open menu">
-                          <MenuIcon />
-                        </Button>
-                      </SheetTrigger>
-                      <SheetContent side="left" title="Menu" hideTitle className="bg-canvas">
-                        <div className="-mx-4 h-full">
-                          {/* Close the drawer only when a page link is chosen, not on theme/sign-out taps. */}
-                          <SidebarBody user={user} brand={brand} onNavigate={() => setMenuOpen(false)} />
-                        </div>
-                      </SheetContent>
-                    </Sheet>
-                    <span className="flex-1 text-[13px] font-semibold">{brand}</span>
-                    <MobileSearchButton />
-                    <NotificationBell />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <DemoBanner admin />
+                    <div data-print-hide className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur-md lg:hidden">
+                      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+                        <SheetTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label="Open menu">
+                            <MenuIcon />
+                          </Button>
+                        </SheetTrigger>
+                        <SheetContent side="left" title="Menu" hideTitle className="bg-canvas">
+                          <div className="-mx-4 h-full">
+                            {/* Close the drawer only when a page link is chosen, not on theme/sign-out taps. */}
+                            <SidebarBody user={user} brand={brand} onNavigate={() => setMenuOpen(false)} />
+                          </div>
+                        </SheetContent>
+                      </Sheet>
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <span className="block truncate text-[13px] font-semibold">{brand}</span>
+                        {scope.several && <span className="block truncate text-[11px] text-muted">{scope.current.name}</span>}
+                      </span>
+                      <MobileSearchButton />
+                      <NotificationBell />
+                    </div>
+                    <div className="min-w-0 flex-1">{children}</div>
                   </div>
-                  <div className="min-w-0 flex-1">{children}</div>
                 </div>
-              </div>
-            </CommandPaletteProvider>
-          </NotificationsProvider>
-        </TooltipProvider>
-      </SidebarContext>
+              </CommandPaletteProvider>
+            </NotificationsProvider>
+          </TooltipProvider>
+        </SidebarContext>
+      </AdminScopeProvider>
     </ShellUserContext>
   );
 }

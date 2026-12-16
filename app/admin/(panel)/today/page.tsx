@@ -1,26 +1,33 @@
 import { CalendarCheck, IndianRupee, ReceiptText, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { z } from "zod";
 import { PageBody, PageHeader } from "@/components/admin/admin-shell";
 import { DayCalendar } from "@/components/admin/day-calendar";
 import { DayNav } from "@/components/admin/day-nav";
+import { FollowStudio } from "@/components/admin/location-switcher";
 import { WeekStrip } from "@/components/admin/week-strip";
 import { Button } from "@/components/ui/button";
 import { Stat, StatEm, StatMoney } from "@/components/ui/card";
 import { formatINR } from "@/lib/money";
 import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
-import { getDaySchedule } from "@/server/admin/bookings";
+import { bookingLocation, getDaySchedule } from "@/server/admin/bookings";
+import { getAdminScope } from "@/server/admin/locations";
 
 export const metadata: Metadata = { title: "Calendar" };
 
 export default async function CalendarPage({ searchParams }: PageProps<"/admin/today">) {
-  await requirePageUser(); // defence in depth: the layout gate already checked
+  const user = await requirePageUser(); // defence in depth: the layout gate already checked
   const { date: raw, booking: rawBooking } = await searchParams;
   const today = istToday();
   const date = typeof raw === "string" && isDateKey(raw) ? raw : today;
-  const schedule = await getDaySchedule(date);
-  // ?booking=<id> (from ⌘K search) opens that booking's panel, if it's on this day.
+  const scope = await getAdminScope(user);
+  // ?booking=<id> (search, notifications, emails) opens that booking's panel, if it's on this day,
+  // at whichever studio it belongs to.
+  const linked = scope.options.length > 1 && z.uuid().safeParse(rawBooking).success ? await bookingLocation(String(rawBooking)) : null;
+  const studio = scope.options.find((l) => l.id === linked) ?? scope.current;
+  const schedule = await getDaySchedule(date, studio.id);
   const openId = typeof rawBooking === "string" && schedule.bookings.some((b) => b.id === rawBooking) ? rawBooking : null;
 
   const live = schedule.bookings.filter((b) => b.status !== "cancelled");
@@ -37,7 +44,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
     <>
       <PageHeader
         title={date === today ? "Today" : formatDate(date, { year: true })}
-        description={date === today ? formatDate(date, { year: true }) : undefined}
+        description={[scope.several && studio.name, date === today && formatDate(date, { year: true })].filter(Boolean).join(" · ") || undefined}
         actions={
           <>
             <DayNav date={date} today={today} basePath="/admin/today" />
@@ -48,6 +55,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
         }
       />
       <PageBody>
+        {studio.id !== scope.current.id && <FollowStudio locationId={studio.id} />}
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat
             icon={CalendarCheck}
@@ -60,7 +68,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
                 <StatEm>{awaitingPayment}</StatEm> awaiting payment
               </>
             }
-            href={`/admin/bookings?from=${date}&to=${date}&sort=oldest`}
+            href={`/admin/bookings?from=${date}&to=${date}&sort=oldest${scope.options.length > 1 ? `&studio=${studio.id}` : ""}`}
           />
           <Stat
             icon={Users}
@@ -128,7 +136,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/admin/t
           )}
         </div>
         <WeekStrip date={date} today={today} basePath="/admin/today" />
-        <DayCalendar key={`${date}:${openId ?? ""}`} schedule={schedule} initialSelectedId={openId} />
+        <DayCalendar key={`${studio.id}:${date}:${openId ?? ""}`} schedule={schedule} initialSelectedId={openId} />
       </PageBody>
     </>
   );

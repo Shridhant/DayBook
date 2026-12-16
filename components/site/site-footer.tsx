@@ -1,12 +1,17 @@
 import { LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { site, telLink, whatsappLink } from "@/lib/site";
+import { getCatalog } from "@/server/catalog";
 import { NAV_LINKS } from "./nav-links";
 
 /** DESIGN.md §11.3 (10). Server component; links that need missing site details are hidden. */
-export function SiteFooter() {
-  const whatsapp = whatsappLink("Hi! I have a question.");
-  const tel = telLink();
+export async function SiteFooter() {
+  const { locations } = await getCatalog();
+  const several = locations.length > 1;
+  // With several studios each one lists its own details; the salon's own number stays for general questions.
+  const contact = several ? site : locations[0].contact;
+  const whatsapp = whatsappLink("Hi! I have a question.", contact.whatsapp);
+  const tel = telLink(contact.phone);
 
   return (
     <footer id="site-footer" className="bg-canvas">
@@ -32,11 +37,18 @@ export function SiteFooter() {
           </ul>
         </nav>
         <ul className="space-y-2 text-[15px]">
-          {site.address && <li className="text-muted">{site.address}</li>}
+          {several
+            ? locations.map((l) => (
+                <li key={l.id} className="text-muted">
+                  <span className="font-medium text-ink">{l.name}</span>
+                  {l.contact.address && <span className="block">{l.contact.address}</span>}
+                </li>
+              ))
+            : contact.address && <li className="text-muted">{contact.address}</li>}
           {tel && (
             <li>
               <a href={tel} className="text-ink/80 hover:text-ink">
-                {site.phone}
+                {contact.phone}
               </a>
             </li>
           )}

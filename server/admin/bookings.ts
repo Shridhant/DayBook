@@ -38,6 +38,8 @@ export type AdminBooking = {
   endMin: number;
   staffId: string;
   staffName: string;
+  /** The studio it's at; screens name it only when the salon has several. */
+  location: { id: string; name: string };
   /** `email` is the one typed for this booking (online only); its emails go there. */
   customer: { id: string; name: string; phone: string; email: string | null };
   /** `serviceId` is null only if the service has since been deleted. */
@@ -71,6 +73,7 @@ type BookingRow = {
   ends_at: Date;
   staff_id: string;
   staff_name: string;
+  location: AdminBooking["location"];
   customer_id: string;
   customer_name: string;
   customer_phone: string;
@@ -91,6 +94,7 @@ type BookingRow = {
 
 const bookingColumns = sql`
   b.id, b.code, b.status, b.source, b.starts_at, b.ends_at, b.staff_id, st.name as staff_name,
+  (select json_build_object('id', lo.id, 'name', lo.name) from locations lo where lo.id = b.location_id) as location,
   b.customer_id, c.name as customer_name, c.phone as customer_phone, b.customer_email, b.total_paise, b.amount_due_now_paise,
   b.notes, b.cancel_reason, b.hold_expires_at,
   coalesce((select sum(p.amount_paise - p.refunded_paise) from payments p
@@ -132,6 +136,7 @@ function toAdminBooking(r: BookingRow): AdminBooking {
     endMin: end.date === start.date ? end.minutes : 1440,
     staffId: r.staff_id,
     staffName: r.staff_name,
+    location: r.location,
     customer: { id: r.customer_id, name: r.customer_name, phone: r.customer_phone, email: r.customer_email },
     items: r.items ?? [],
     category: r.category,
@@ -156,6 +161,8 @@ export type ScheduleStaff = {
   /** False for a former artist shown only because they still have a booking that day. */
   active: boolean;
   shifts: { start: number; end: number }[];
+  /** Other studios they work at that day, e.g. "Majnu ka Tilla"; null when they're only here or off. */
+  elsewhere: string | null;
   /** Approved leave clipped to the day, IST minutes. */
   leave: { start: number; end: number }[];
   /** Services this artist can do (for dragging bookings between artists). */
@@ -164,6 +171,8 @@ export type ScheduleStaff = {
 
 export type DaySchedule = {
   date: DateKey;
+  /** The studio this day is for. */
+  locationId: string;
   opening: { start: number; end: number } | null;
   closureReason: string | null;
   /** Bookings start on this grid (settings.slot_interval_min). */
@@ -184,12 +193,12 @@ export type DaySchedule = {
  * approved or withdrawn.
  * Cheap enough to poll every few seconds from each open calendar.
  */
-export async function getScheduleVersion(date: DateKey): Promise<string> {
+export async function getScheduleVersion(date: DateKey, locationId: string): Promise<string> {
   const day = istDayRange(date);
   const [{ version }] = await sql<{ version: string }[]>`
     select md5(concat_ws('|',
       (select string_agg(concat_ws(':', b.id, b.status, b.updated_at, b.status = 'pending' and b.hold_expires_at <= now()), ',' order by b.id)
-       from bookings b where b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired'),
+       from bookings b where b.location_id = ${locationId} and b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired'),
       (select concat_ws(':', count(*), max(updated_at)) from payments),
       (select concat_ws(':', count(*), max(updated_at)) from refunds),
       (select concat_ws(':', count(*), max(updated_at)) from bills),
@@ -198,38 +207,45 @@ export async function getScheduleVersion(date: DateKey): Promise<string> {
   return version;
 }
 
-export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
+export async function getDaySchedule(date: DateKey, locationId: string): Promise<DaySchedule> {
   const day = istDayRange(date);
   const weekday = weekdayOf(date);
 
   const [hours, [closure], staff, shifts, leave, bookings, [collected], [counter], [settings], skills, version] = await Promise.all([
-    sql<{ opens_at: string; closes_at: string }[]>`select opens_at, closes_at from opening_hours where weekday = ${weekday}`,
-    sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures where date = ${date}`,
-    // Active staff, plus anyone inactive who still has a booking that day.
+    sql<{ opens_at: string; closes_at: string }[]>`select opens_at, closes_at from opening_hours
+      where location_id = ${locationId} and weekday = ${weekday}`,
+    sql<{ reason: string | null }[]>`select coalesce(reason, 'Closed') as reason from salon_closures
+      where date = ${date} and (location_id is null or location_id = ${locationId}) order by location_id nulls first limit 1`,
+    // Active artists who work at this studio (or have no shifts anywhere yet), plus anyone who
+    // still has a booking here that day.
     sql<{ id: string; name: string; active: boolean }[]>`
       select id, name, active from staff st
-      where st.active or exists (select 1 from bookings b where b.staff_id = st.id
+      where (st.active and (exists (select 1 from staff_shifts sh where sh.staff_id = st.id and sh.location_id = ${locationId})
+                            or not exists (select 1 from staff_shifts sh where sh.staff_id = st.id)))
+         or exists (select 1 from bookings b where b.staff_id = st.id and b.location_id = ${locationId}
                                  and b.starts_at < ${day.end} and b.ends_at > ${day.start} and b.status <> 'expired')
       order by sort_order, name`,
-    sql<{ staff_id: string; starts_at: string; ends_at: string }[]>`
-      select staff_id, starts_at, ends_at from staff_shifts where weekday = ${weekday} order by starts_at`,
+    sql<{ staff_id: string; location_id: string; location_name: string; starts_at: string; ends_at: string }[]>`
+      select sh.staff_id, sh.location_id, lo.name as location_name, sh.starts_at, sh.ends_at
+      from staff_shifts sh join locations lo on lo.id = sh.location_id
+      where sh.weekday = ${weekday} order by sh.starts_at`,
     sql<{ staff_id: string; starts_at: Date; ends_at: Date }[]>`
       select staff_id, starts_at, ends_at from staff_leave
       where status = 'approved' and starts_at < ${day.end} and ends_at > ${day.start}`,
     sql<BookingRow[]>`
       select ${bookingColumns}
       from bookings b join staff st on st.id = b.staff_id join customers c on c.id = b.customer_id
-      where b.starts_at < ${day.end} and b.ends_at > ${day.start} and ${liveBookings}
+      where b.location_id = ${locationId} and b.starts_at < ${day.end} and b.ends_at > ${day.start} and ${liveBookings}
       order by b.starts_at`,
     sql<{ total: number }[]>`
-      select coalesce(sum(amount_paise - refunded_paise), 0)::int as total from payments
-      where status = 'captured' and updated_at >= ${day.start} and updated_at < ${day.end}`,
+      select coalesce(sum(p.amount_paise - p.refunded_paise), 0)::int as total from payments p join bookings b on b.id = p.booking_id
+      where b.location_id = ${locationId} and p.status = 'captured' and p.updated_at >= ${day.start} and p.updated_at < ${day.end}`,
     sql<{ total: number }[]>`
       select coalesce(sum(p.amount_paise), 0)::float8 as total from bill_payments p join bills bl on bl.id = p.bill_id
-      where bl.status = 'closed' and p.method <> 'online' and bl.closed_at >= ${day.start} and bl.closed_at < ${day.end}`,
+      where bl.location_id = ${locationId} and bl.status = 'closed' and p.method <> 'online' and bl.closed_at >= ${day.start} and bl.closed_at < ${day.end}`,
     sql<{ slot_interval_min: number }[]>`select slot_interval_min from settings`,
     sql<{ staff_id: string; service_id: string }[]>`select staff_id, service_id from staff_services`,
-    getScheduleVersion(date),
+    getScheduleVersion(date, locationId),
   ]);
 
   const clip = (at: Date, edge: "start" | "end") => {
@@ -240,6 +256,7 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
 
   return {
     date,
+    locationId,
     opening: hours[0] ? { start: timeToMinutes(hours[0].opens_at), end: timeToMinutes(hours[0].closes_at) } : null,
     closureReason: closure?.reason ?? null,
     slotIntervalMin: settings.slot_interval_min,
@@ -247,7 +264,8 @@ export async function getDaySchedule(date: DateKey): Promise<DaySchedule> {
       id: s.id,
       name: s.name,
       active: s.active,
-      shifts: shifts.filter((sh) => sh.staff_id === s.id).map((sh) => ({ start: timeToMinutes(sh.starts_at), end: timeToMinutes(sh.ends_at) })),
+      shifts: shifts.filter((sh) => sh.staff_id === s.id && sh.location_id === locationId).map((sh) => ({ start: timeToMinutes(sh.starts_at), end: timeToMinutes(sh.ends_at) })),
+      elsewhere: [...new Set(shifts.filter((sh) => sh.staff_id === s.id && sh.location_id !== locationId).map((sh) => sh.location_name))].join(", ") || null,
       leave: leave.filter((l) => l.staff_id === s.id).map((l) => ({ start: clip(l.starts_at, "start"), end: clip(l.ends_at, "end") })),
       serviceIds: skills.filter((k) => k.staff_id === s.id).map((k) => k.service_id),
     })),
@@ -273,6 +291,8 @@ export type BookingFilters = {
   /** One customer's bookings (their history page). */
   customerId?: string;
   staffId?: string;
+  /** Only this studio's bookings. */
+  locationId?: string;
   page?: number;
 };
 
@@ -290,6 +310,7 @@ export async function listBookings(filters: BookingFilters): Promise<{ rows: Adm
   else if (sort === "upcoming") conditions.push(sql`b.starts_at >= ${istDayRange(istToday()).start}`);
   if (filters.to) conditions.push(sql`b.starts_at < ${istDayRange(filters.to).end}`);
   if (filters.customerId) conditions.push(sql`b.customer_id = ${filters.customerId}`);
+  if (filters.locationId) conditions.push(sql`b.location_id = ${filters.locationId}`);
   if (filters.staffId) conditions.push(sql`b.staff_id = ${filters.staffId}`);
   if (filters.status === "active") conditions.push(sql`b.status in ('pending', 'confirmed')`);
   else if (filters.status) conditions.push(sql`b.status = ${filters.status}`);
@@ -358,6 +379,18 @@ export async function getAdminBooking(id: string): Promise<AdminBooking | null> 
   return row ? toAdminBooking(row) : null;
 }
 
+/** Whether a booking is at this studio (front desk logins kept to one). */
+export async function isAtLocation(bookingId: string, locationId: string): Promise<boolean> {
+  const [row] = await sql`select 1 from bookings where id = ${bookingId} and location_id = ${locationId}`;
+  return Boolean(row);
+}
+
+/** The studio a booking is at, for links that open it; null if there's no such booking. */
+export async function bookingLocation(bookingId: string): Promise<string | null> {
+  const [row] = await sql<{ location_id: string }[]>`select location_id from bookings where id = ${bookingId}`;
+  return row?.location_id ?? null;
+}
+
 /* ---------- Status actions ---------- */
 
 export class AdminBookingError extends Error {
@@ -414,14 +447,14 @@ export type MoveTarget = { date: DateKey; startMinutes: number; staffId: string 
  * The front desk moves a confirmed booking to another time, day or artist (dragging it on the
  * calendar, or "Move" in the booking panel). Same rules as a new front-desk booking: a real slot,
  * an artist who is on shift, can do every service and is free. The booking keeps its services,
- * prices and durations. Doesn't count towards the customer's own reschedules; does send them the
+ * prices, durations and studio. Doesn't count towards the customer's own reschedules; does send them the
  * new time with an updated calendar invite.
  */
 export async function moveBookingByAdmin(bookingId: string, target: MoveTarget, now = new Date()): Promise<AdminBooking> {
   const [current] = await sql<
-    { status: BookingStatus; starts_at: Date; staff_id: string; staff_name: string; service_ids: string[]; duration_min: number }[]
+    { status: BookingStatus; location_id: string; starts_at: Date; staff_id: string; staff_name: string; service_ids: string[]; duration_min: number }[]
   >`
-    select b.status, b.starts_at, b.staff_id, st.name as staff_name,
+    select b.status, b.location_id, b.starts_at, b.staff_id, st.name as staff_name,
            array(select distinct i.service_id from booking_items i where i.booking_id = b.id) as service_ids,
            (select coalesce(sum(i.duration_snapshot_min), 0) from booking_items i where i.booking_id = b.id)::int as duration_min
     from bookings b join staff st on st.id = b.staff_id
@@ -437,6 +470,7 @@ export async function moveBookingByAdmin(bookingId: string, target: MoveTarget, 
   let availability;
   try {
     availability = await getAvailability({
+      locationId: current.location_id,
       date: target.date,
       serviceIds: current.service_ids,
       staffId: target.staffId,
@@ -454,7 +488,7 @@ export async function moveBookingByAdmin(bookingId: string, target: MoveTarget, 
   if (!slot) {
     throw new AdminBookingError(
       "slot_unavailable",
-      availability.closedReason ? "The salon is closed that day." : "That time isn't free for this artist. Pick another.",
+      availability.closedReason ? "The studio is closed that day." : "That time isn't free for this artist. Pick another.",
     );
   }
 
@@ -497,6 +531,7 @@ async function requireAdminBooking(id: string): Promise<AdminBooking> {
 /* ---------- Walk-in / phone bookings ---------- */
 
 export type AdminBookingRequest = {
+  locationId: string;
   serviceIds: string[];
   staffId?: string;
   date: DateKey;
@@ -510,6 +545,7 @@ export type AdminBookingRequest = {
 /** Creates a confirmed booking with nothing paid online (it's settled at the studio). */
 export async function createAdminBooking(request: AdminBookingRequest): Promise<AdminBooking> {
   const availability = await getAvailability({
+    locationId: request.locationId,
     date: request.date,
     serviceIds: request.serviceIds,
     staffId: request.staffId,
@@ -518,7 +554,7 @@ export async function createAdminBooking(request: AdminBookingRequest): Promise<
   const slot = availability.slots.find((s) => s.minutes === request.startMinutes);
   if (!slot) throw new AdminBookingError("slot_unavailable", "That time isn't available any more. Pick another slot.");
 
-  const items = await loadServicesInOrder(request.serviceIds);
+  const items = await loadServicesInOrder(request.serviceIds, request.locationId);
   const total = totalPrice(items.map((s) => ({ pricePaise: s.price_paise, bookingAmountOverridePaise: null })));
 
   const bookingId = await sql.begin(async (tx) => {
@@ -529,6 +565,7 @@ export async function createAdminBooking(request: AdminBookingRequest): Promise<
       on conflict (phone) do update set name = excluded.name
       returning id`;
     const inserted = await insertBooking(tx, {
+      locationId: request.locationId,
       customerId: customer.id,
       customerEmail: null,
       candidateStaffIds: slot.staffIds,

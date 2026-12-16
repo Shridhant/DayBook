@@ -10,6 +10,7 @@ import { canCloseDay, parseBillFilters } from "@/lib/drawer";
 import { formatDate, isDateKey, istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { FRONT_DESK } from "@/server/admin/http";
+import { getAdminScope, pickLocation, type AdminScope } from "@/server/admin/locations";
 import { getBillingSettings } from "@/server/billing";
 import { billYears, getDayMoney, getGstSummary, getTipsOwed, listBills } from "@/server/money";
 
@@ -26,6 +27,8 @@ function one(value: string | string[] | undefined) {
 export default async function MoneyPage({ searchParams }: PageProps<"/admin/money">) {
   const user = await requirePageUser(FRONT_DESK);
   const sp = await searchParams;
+  const scope = await getAdminScope(user);
+  const studio = pickLocation(scope, one(sp.studio));
   const owner = user.role === "owner";
   const today = istToday();
   const tabs: MoneyTab[] = owner ? ["day", "bills", "gst"] : ["day"];
@@ -41,43 +44,46 @@ export default async function MoneyPage({ searchParams }: PageProps<"/admin/mone
               <MoneyTabs value={tab} tabs={tabs} />
             </div>
           )}
-          {tab === "day" && <DayTab date={owner && isDateKey(one(sp.date)) ? (one(sp.date) as string) : today} today={today} role={user.role} />}
-          {tab === "bills" && <BillsTab params={{ from: one(sp.from), to: one(sp.to), status: one(sp.status), method: one(sp.method), q: one(sp.q) }} page={Math.max(1, Number(one(sp.page)) || 1)} today={today} />}
-          {tab === "gst" && <GstTab fy={Number(one(sp.fy))} today={today} />}
+          {tab === "day" && <DayTab date={owner && isDateKey(one(sp.date)) ? (one(sp.date) as string) : today} today={today} role={user.role} scope={scope} />}
+          {tab === "bills" && <BillsTab several={scope.options.length > 1} params={{ studio: studio ?? undefined, from: one(sp.from), to: one(sp.to), status: one(sp.status), method: one(sp.method), q: one(sp.q) }} page={Math.max(1, Number(one(sp.page)) || 1)} today={today} />}
+          {tab === "gst" && <GstTab fy={Number(one(sp.fy))} today={today} scope={scope} studio={scope.options.length > 1 ? studio : null} />}
         </div>
       </PageBody>
     </>
   );
 }
 
-async function DayTab({ date, today, role }: { date: string; today: string; role: "owner" | "receptionist" | "staff" }) {
+async function DayTab({ date, today, role, scope }: { date: string; today: string; role: "owner" | "receptionist" | "staff"; scope: AdminScope }) {
   const owner = role === "owner";
-  const day = await getDayMoney(date);
+  const day = await getDayMoney(scope.current.id, date);
   const tipsOwed = owner && day.tipsPayout === "later" ? await getTipsOwed() : null;
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">{date === today ? `Today, ${formatDate(date)}` : formatDate(date, { year: true })}</h2>
+        <h2 className="text-lg font-semibold tracking-tight">
+          {date === today ? `Today, ${formatDate(date)}` : formatDate(date, { year: true })}
+          {scope.several && <span className="block text-[13px] font-normal text-muted">{scope.current.name}</span>}
+        </h2>
         <div className="flex flex-wrap items-center gap-1.5" data-print-hide>
           {owner && <DayNav date={date} today={today} basePath="/admin/money" />}
           <PrintButton />
         </div>
       </div>
-      <DayMoneyView day={day} today={today} canClose={canCloseDay(role, date, today)} tipsOwed={tipsOwed} />
+      <DayMoneyView key={scope.current.id} several={scope.several} day={day} today={today} canClose={canCloseDay(role, date, today)} tipsOwed={tipsOwed} />
     </>
   );
 }
 
-async function BillsTab({ params, page, today }: { params: Record<string, string | undefined>; page: number; today: string }) {
+async function BillsTab({ several, params, page, today }: { several: boolean; params: Record<string, string | undefined>; page: number; today: string }) {
   const filters = parseBillFilters(params, today);
   const { rows, total, totals } = await listBills(filters, page);
-  return <BillsView filters={filters} page={page} rows={rows} total={total} totals={totals} />;
+  return <BillsView several={several} filters={filters} page={page} rows={rows} total={total} totals={totals} />;
 }
 
-async function GstTab({ fy: raw, today }: { fy: number; today: string }) {
+async function GstTab({ fy: raw, today, scope, studio }: { fy: number; today: string; scope: AdminScope; studio: string | null }) {
   const current = financialYear(today);
   const years = await billYears(current);
   const fy = years.includes(raw) ? raw : current;
-  const [months, settings] = await Promise.all([getGstSummary(fy), getBillingSettings()]);
-  return <GstView fy={fy} years={years} months={months} registered={settings.gstMode === "regular"} />;
+  const [months, settings] = await Promise.all([getGstSummary(fy, studio), getBillingSettings()]);
+  return <GstView fy={fy} years={years} months={months} registered={settings.gstMode === "regular"} studios={scope.options.length > 1 ? scope.options : []} studio={studio} />;
 }

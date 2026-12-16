@@ -9,11 +9,12 @@ import { Muted, PageSection, SectionHeader } from "@/components/ui/page-section"
 import { RevealImage, Stagger, StaggerItem } from "@/components/ui/reveal";
 import { Tabs } from "@/components/ui/tabs";
 import { formatINR } from "@/lib/money";
+import { lowestPrice } from "@/lib/prices";
 import { formatDuration } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { Catalog, CatalogService } from "@/server/catalog";
 
-type Props = { catalog: Pick<Catalog, "categories" | "services"> };
+type Props = { catalog: Pick<Catalog, "categories" | "services" | "locations"> };
 
 /**
  * Tile spans by count, so 1–5 tiles always fill the grid (4 columns from `md`, 2 on phones):
@@ -35,12 +36,17 @@ function tileSpan(index: number, count: number): string {
 export function ServicesSection({ catalog }: Props) {
   const [category, setCategory] = useState(catalog.categories[0]?.id ?? "");
   const menu = useRef<HTMLDivElement>(null);
-  const services = catalog.services.filter((s) => s.categoryId === category);
+  // Before a studio is picked, a service some studios charge more for shows its lowest price with "from".
+  const all = catalog.services.map((s) => {
+    const { pricePaise, varies } = lowestPrice(s, catalog.locations.map((l) => l.id));
+    return { ...s, pricePaise, priceIsFrom: s.priceIsFrom || varies };
+  });
+  const services = all.filter((s) => s.categoryId === category);
 
   if (catalog.categories.length === 0) return null;
 
   const tiles = catalog.categories.flatMap((c) => {
-    const list = catalog.services.filter((s) => s.categoryId === c.id);
+    const list = all.filter((s) => s.categoryId === c.id);
     return c.imagePath
       ? [
           {
@@ -140,7 +146,7 @@ function ServiceCard({ service: s }: { service: CatalogService }) {
       <Link
         href={`/book?service=${s.slug}`}
         className="group block rounded-[20px] outline-none focus-visible:ring-3 focus-visible:ring-brand/40"
-        aria-label={`Book ${s.name}, ${formatINR(s.pricePaise)}`}
+        aria-label={`Book ${s.name}, ${s.priceIsFrom ? "from " : ""}${formatINR(s.pricePaise)}`}
       >
         <div className="relative aspect-[4/3] overflow-hidden rounded-[20px] bg-accent-soft">
           {s.imagePath ? (

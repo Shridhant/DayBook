@@ -10,12 +10,14 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
+import type { LocationOption } from "@/server/admin/locations";
 import type { StaffListItem } from "@/server/admin/staff-admin";
 import { adminFetch, useMutation } from "./admin-kit";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function StaffList({ staff, canEdit }: { staff: StaffListItem[]; canEdit: boolean }) {
+/** `studios`: empty for a one-studio salon, where the column says nothing. */
+export function StaffList({ staff, canEdit, studios }: { staff: StaffListItem[]; canEdit: boolean; studios: LocationOption[] }) {
   const router = useRouter();
   const { run, busy } = useMutation();
   const [open, setOpen] = useState(false);
@@ -50,6 +52,7 @@ export function StaffList({ staff, canEdit }: { staff: StaffListItem[]; canEdit:
               <tr>
                 <th className="th">Artist</th>
                 <th className="th">Works</th>
+                {studios.length > 0 && <th className="th">Studio</th>}
                 <th className="th">Services</th>
                 <th className="th">Status</th>
               </tr>
@@ -57,7 +60,7 @@ export function StaffList({ staff, canEdit }: { staff: StaffListItem[]; canEdit:
             <tbody>
               {staff.map((s) => (
                 <tr key={s.id} className="transition-colors hover:bg-canvas/60">
-                  <td className="td">
+                  <td className="td min-w-44">
                     <Link href={`/admin/staff/${s.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
                       <Avatar name={s.name} src={s.photoPath} size="md" />
                       <span>
@@ -67,6 +70,9 @@ export function StaffList({ staff, canEdit }: { staff: StaffListItem[]; canEdit:
                     </Link>
                   </td>
                   <td className="td whitespace-nowrap text-muted">{s.workDays.length ? s.workDays.map((d) => DAYS[d]).join(" ") : "No shifts"}</td>
+                  {studios.length > 0 && (
+                    <td className="td min-w-36 text-muted">{studios.filter((l) => s.locationIds.includes(l.id)).map((l) => l.name).join(", ") || "–"}</td>
+                  )}
                   <td className="td tabular-nums">{s.skillCount}</td>
                   <td className="td">
                     <span className="flex flex-wrap gap-1">

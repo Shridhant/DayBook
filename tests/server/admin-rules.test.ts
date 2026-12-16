@@ -5,47 +5,47 @@ import { checkTeamChange, leaveRange, outsideShifts, validateShifts } from "@/se
 describe("validateShifts", () => {
   it("accepts and sorts a normal week with a split shift", () => {
     const result = validateShifts([
-      { weekday: 1, start: "16:00", end: "20:00" },
-      { weekday: 1, start: "11:00", end: "14:00" },
-      { weekday: 0, start: "11:00", end: "20:00" },
+      { locationId: "s1", weekday: 1, start: "16:00", end: "20:00" },
+      { locationId: "s1", weekday: 1, start: "11:00", end: "14:00" },
+      { locationId: "s1", weekday: 0, start: "11:00", end: "20:00" },
     ]);
     expect(result).toEqual({
       shifts: [
-        { weekday: 0, start: 660, end: 1200 },
-        { weekday: 1, start: 660, end: 840 },
-        { weekday: 1, start: 960, end: 1200 },
+        { locationId: "s1", weekday: 0, start: 660, end: 1200 },
+        { locationId: "s1", weekday: 1, start: 660, end: 840 },
+        { locationId: "s1", weekday: 1, start: 960, end: 1200 },
       ],
     });
   });
 
   it("allows back-to-back shifts but rejects overlaps", () => {
-    expect(validateShifts([{ weekday: 2, start: "11:00", end: "14:00" }, { weekday: 2, start: "14:00", end: "18:00" }])).toHaveProperty("shifts");
-    expect(validateShifts([{ weekday: 2, start: "11:00", end: "15:00" }, { weekday: 2, start: "14:00", end: "18:00" }])).toEqual({
+    expect(validateShifts([{ locationId: "s1", weekday: 2, start: "11:00", end: "14:00" }, { locationId: "s1", weekday: 2, start: "14:00", end: "18:00" }])).toHaveProperty("shifts");
+    expect(validateShifts([{ locationId: "s1", weekday: 2, start: "11:00", end: "15:00" }, { locationId: "s1", weekday: 2, start: "14:00", end: "18:00" }])).toEqual({
       error: "Shifts on Tuesday overlap.",
     });
   });
 
   it("rejects end before start, odd minutes, bad weekdays and too many shifts", () => {
-    expect(validateShifts([{ weekday: 3, start: "18:00", end: "11:00" }])).toHaveProperty("error");
-    expect(validateShifts([{ weekday: 3, start: "11:03", end: "18:00" }])).toHaveProperty("error");
-    expect(validateShifts([{ weekday: 7, start: "11:00", end: "18:00" }])).toHaveProperty("error");
-    expect(validateShifts([{ weekday: 3, start: "25:00", end: "26:00" }])).toHaveProperty("error");
-    const four = ["09:00", "11:00", "13:00", "15:00"].map((start, i) => ({ weekday: 4, start, end: `${10 + i * 2}:00` }));
+    expect(validateShifts([{ locationId: "s1", weekday: 3, start: "18:00", end: "11:00" }])).toHaveProperty("error");
+    expect(validateShifts([{ locationId: "s1", weekday: 3, start: "11:03", end: "18:00" }])).toHaveProperty("error");
+    expect(validateShifts([{ locationId: "s1", weekday: 7, start: "11:00", end: "18:00" }])).toHaveProperty("error");
+    expect(validateShifts([{ locationId: "s1", weekday: 3, start: "25:00", end: "26:00" }])).toHaveProperty("error");
+    const four = ["09:00", "11:00", "13:00", "15:00"].map((start, i) => ({ locationId: "s1", weekday: 4, start, end: `${10 + i * 2}:00` }));
     expect(validateShifts(four)).toEqual({ error: "At most 3 shifts on Thursday." });
   });
 
   it("allows a shift ending at midnight", () => {
-    expect(validateShifts([{ weekday: 5, start: "18:00", end: "24:00" }])).toEqual({ shifts: [{ weekday: 5, start: 1080, end: 1440 }] });
+    expect(validateShifts([{ locationId: "s1", weekday: 5, start: "18:00", end: "24:00" }])).toEqual({ shifts: [{ locationId: "s1", weekday: 5, start: 1080, end: 1440 }] });
   });
 });
 
 describe("outsideShifts", () => {
-  const shifts = [{ weekday: 1, start: 660, end: 840 }];
+  const shifts = [{ locationId: "s1", weekday: 1, start: 660, end: 840 }];
   it("finds bookings no longer covered", () => {
     const bookings = [
-      { id: "inside", weekday: 1, startMin: 660, endMin: 720 },
-      { id: "spills", weekday: 1, startMin: 810, endMin: 870 },
-      { id: "other-day", weekday: 2, startMin: 700, endMin: 760 },
+      { id: "inside", locationId: "s1", weekday: 1, startMin: 660, endMin: 720 },
+      { id: "spills", locationId: "s1", weekday: 1, startMin: 810, endMin: 870 },
+      { id: "other-day", locationId: "s1", weekday: 2, startMin: 700, endMin: 760 },
     ];
     expect(outsideShifts(bookings, shifts).map((b) => b.id)).toEqual(["spills", "other-day"]);
   });

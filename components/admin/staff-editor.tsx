@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/calendar";
 import { ConfirmDialog, Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
+import { Select } from "@/components/ui/menu";
 import { Tabs } from "@/components/ui/tabs";
 import { Checkbox, Switch } from "@/components/ui/toggle";
 import {
@@ -24,10 +25,12 @@ import {
   type DateKey,
 } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import type { LocationOption } from "@/server/admin/locations";
 import type { AdminCategory, AdminService } from "@/server/admin/services-admin";
 import type { StaffDetail } from "@/server/admin/staff-admin";
 import { STATUS_LABEL } from "./booking-ui";
 import { adminFetch, ClashList, ImageUpload, useMutation, type Clash } from "./admin-kit";
+import { studioLabel } from "./location-switcher";
 import { TimeSelect } from "./time-select";
 
 /**
@@ -41,17 +44,18 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-type Range = { start: string; end: string };
+/** Where they work for these hours: an artist can be at one studio some days and another on others. */
+type Range = { start: string; end: string; locationId: string };
 type Week = Record<number, Range[]>;
 
 /** "11:00" → "11 am", "20:30" → "8:30 pm". */
 const shortTime = (hhmm: string) => (hhmm === "24:00" ? "midnight" : formatTime(timeToMinutes(hhmm)).replace(":00", ""));
-const rangeLabel = (r: Range) => `${shortTime(r.start)} – ${shortTime(r.end)}`;
+const rangeLabel = (r: { start: string; end: string }) => `${shortTime(r.start)} – ${shortTime(r.end)}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const firstName = (name: string) => name.split(" ")[0];
 
 function weekOf(staff: StaffDetail): Week {
-  return Object.fromEntries(WEEK.map((d) => [d, staff.shifts.filter((s) => s.weekday === d).map(({ start, end }) => ({ start, end }))]));
+  return Object.fromEntries(WEEK.map((d) => [d, staff.shifts.filter((s) => s.weekday === d).map(({ start, end, locationId }) => ({ start, end, locationId }))]));
 }
 
 const shiftMinutes = (ranges: Range[]) => ranges.reduce((t, r) => t + timeToMinutes(r.end) - timeToMinutes(r.start), 0);
@@ -72,11 +76,16 @@ export function StaffEditor({
   categories,
   services,
   canEdit,
+  studios,
+  several,
 }: {
   staff: StaffDetail;
   categories: AdminCategory[];
   services: AdminService[];
   canEdit: boolean;
+  studios: LocationOption[];
+  /** The salon has several studios, so hours say where. */
+  several: boolean;
 }) {
   const profile = useDialog();
   const skills = useDialog();
@@ -134,7 +143,7 @@ export function StaffEditor({
         </div>
         <div className="min-w-0 space-y-4">
           <ServicesCard staff={staff} categories={categories} services={services} onEdit={canEdit ? skills.show : undefined} />
-          <HoursCard week={week} onEdit={canEdit ? hours.show : undefined} />
+          <HoursCard week={week} studios={several ? studios : []} onEdit={canEdit ? hours.show : undefined} />
           <LeaveCard staff={staff} onAdd={leave.show} />
           <VisibilityCard staff={staff} canEdit={canEdit} />
         </div>
@@ -151,7 +160,7 @@ export function StaffEditor({
             open={skills.open}
             onOpenChange={skills.setOpen}
           />
-          <HoursDialog key={`h${hours.key}`} staff={staff} week={week} open={hours.open} onOpenChange={hours.setOpen} />
+          <HoursDialog key={`h${hours.key}`} staff={staff} week={week} studios={studios} open={hours.open} onOpenChange={hours.setOpen} />
         </>
       )}
       <LeaveDialog key={`l${leave.key}`} staff={staff} open={leave.open} onOpenChange={leave.setOpen} />
@@ -329,14 +338,26 @@ function ServicesCard({
   );
 }
 
-function HoursCard({ week, onEdit }: { week: Week; onEdit?: () => void }) {
+/** `studios`: empty for a one-studio salon. A studio this person can't see is "another studio". */
+function HoursCard({ week, studios, onEdit }: { week: Week; studios: LocationOption[]; onEdit?: () => void }) {
+  const place = (r: Range) => studios.find((l) => l.id === r.locationId)?.name ?? "another studio";
   return (
     <Card title="Weekly hours" action={onEdit && <EditButton onClick={onEdit} />}>
       <dl className="space-y-1.5 text-[13px]">
         {WEEK.map((d) => (
           <div key={d} className="flex justify-between gap-3">
             <dt className={week[d].length ? "font-medium" : "text-muted"}>{DAY_SHORT[d]}</dt>
-            <dd className={cn("text-right tabular-nums", !week[d].length && "text-muted")}>{week[d].length ? week[d].map(rangeLabel).join(", ") : "Off"}</dd>
+            <dd className={cn("text-right tabular-nums", !week[d].length && "text-muted")}>
+              {!week[d].length
+                ? "Off"
+                : studios.length === 0
+                  ? week[d].map(rangeLabel).join(", ")
+                  : week[d].map((r) => (
+                      <span key={r.start} className="block">
+                        {rangeLabel(r)} <span className="text-muted">· {place(r)}</span>
+                      </span>
+                    ))}
+            </dd>
           </div>
         ))}
       </dl>
@@ -621,12 +642,14 @@ function ServicesDialog({ staff, categories, services, open, onOpenChange }: Dia
   );
 }
 
-function HoursDialog({ staff, week: saved, open, onOpenChange }: DialogProps & { week: Week }) {
+function HoursDialog({ staff, week: saved, studios, open, onOpenChange }: DialogProps & { week: Week; studios: LocationOption[] }) {
   const { run, busy } = useMutation();
   const formId = useId();
   const [week, setWeek] = useState<Week>(saved);
   const [clashes, setClashes] = useState<Clash[] | null>(null);
   const dirty = JSON.stringify(week) !== JSON.stringify(saved);
+  // A new range starts where they already work, or at the salon's first studio.
+  const usual = WEEK.flatMap((d) => week[d])[0]?.locationId ?? studios[0]?.id ?? "";
   const setDay = (day: number, ranges: Range[]) => {
     setClashes(null);
     setWeek((w) => ({ ...w, [day]: ranges }));
@@ -658,7 +681,7 @@ function HoursDialog({ staff, week: saved, open, onOpenChange }: DialogProps & {
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent
         title="Weekly hours"
-        description="Repeats every week. Add a second range for a break."
+        description={studios.length > 1 ? "Repeats every week. Add a second range for a break, or for hours at another studio." : "Repeats every week. Add a second range for a break."}
         size="lg"
         footer={
           clashes ? (
@@ -685,16 +708,25 @@ function HoursDialog({ staff, week: saved, open, onOpenChange }: DialogProps & {
                 return (
                   <li key={day} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5">
                     <label className="flex w-32 items-center gap-2.5">
-                      <Switch checked={works} onCheckedChange={(on) => setDay(day, on ? [{ start: "11:00", end: "20:00" }] : [])} aria-label={`Works on ${DAY[day]}`} />
+                      <Switch checked={works} onCheckedChange={(on) => setDay(day, on ? [{ start: "11:00", end: "20:00", locationId: usual }] : [])} aria-label={`Works on ${DAY[day]}`} />
                       <span className={works ? "font-medium" : "text-muted"}>{DAY[day]}</span>
                     </label>
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
                       {!works && <span className="text-[13px] text-muted">Day off</span>}
                       {ranges.map((r, i) => (
-                        <div key={i} className="flex items-center gap-1.5">
+                        <div key={i} className="flex flex-wrap items-center gap-1.5">
                           <TimeSelect value={r.start} onChange={(v) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, start: v } : x)))} aria-label={`${DAY[day]} start`} className="w-28" />
                           <span className="text-muted">–</span>
                           <TimeSelect value={r.end} min={r.start} onChange={(v) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, end: v } : x)))} aria-label={`${DAY[day]} end`} className="w-28" />
+                          {studios.length > 1 && (
+                            <Select
+                              value={r.locationId}
+                              onValueChange={(locationId) => setDay(day, ranges.map((x, j) => (j === i ? { ...x, locationId } : x)))}
+                              options={studios.map((l) => ({ value: l.id, label: studioLabel(l) }))}
+                              aria-label={`${DAY[day]} studio`}
+                              className="w-36"
+                            />
+                          )}
                           {ranges.length > 1 && (
                             <Button variant="ghost" size="icon" aria-label="Remove this range" onClick={() => setDay(day, ranges.filter((_, j) => j !== i))}>
                               <X />
@@ -711,7 +743,7 @@ function HoursDialog({ staff, week: saved, open, onOpenChange }: DialogProps & {
                             size="icon"
                             aria-label={`Add a range on ${DAY[day]}`}
                             title="Add a range (for a break)"
-                            onClick={() => setDay(day, [...ranges, { start: ranges.at(-1)?.end ?? "16:00", end: "20:00" }])}
+                            onClick={() => setDay(day, [...ranges, { start: ranges.at(-1)?.end ?? "16:00", end: "20:00", locationId: ranges.at(-1)?.locationId ?? usual }])}
                           >
                             <Plus />
                           </Button>

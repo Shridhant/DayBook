@@ -16,6 +16,7 @@ export type ReportFilterValues = {
   preset: ReportPreset;
   from: string;
   to: string;
+  studio: string;
   staff: string;
   category: string;
   source: string;
@@ -32,11 +33,14 @@ const MORE = REPORT_PRESETS.filter((p) => !QUICK.some((q) => q.preset === p));
 /** Toolbar above the report. Every change updates the URL, so a filtered report can be shared or bookmarked. */
 export function ReportFilters({
   values,
+  studios,
   staff,
   categories,
   exportFile,
 }: {
   values: ReportFilterValues;
+  /** Empty for a one-studio salon. */
+  studios: { id: string; name: string }[];
   staff: { id: string; name: string; active: boolean }[];
   categories: { id: string; name: string }[];
   /** CSV of the report's periods, built on the server. */
@@ -57,6 +61,7 @@ export function ReportFilters({
       params.set("from", v.from);
       params.set("to", v.to);
     }
+    if (v.studio) params.set("studio", v.studio);
     if (v.staff) params.set("staff", v.staff);
     if (v.category) params.set("category", v.category);
     if (v.source) params.set("source", v.source);
@@ -125,6 +130,16 @@ export function ReportFilters({
           options={MORE.map((p) => ({ value: p, label: PRESET_LABEL[p] }))}
           className={cn("w-auto min-w-36 text-xs", MORE.includes(values.preset) && "border-accent/40")}
         />
+
+        {studios.length > 0 && (
+          <Select
+            aria-label="Studio"
+            value={values.studio}
+            onValueChange={(studio) => go({ studio })}
+            options={[{ value: "", label: "All studios" }, ...studios.map((l) => ({ value: l.id, label: l.name }))]}
+            className={cn("w-auto min-w-36 text-xs", values.studio && "border-accent/40")}
+          />
+        )}
 
         <Popover>
           <PopoverTrigger asChild>

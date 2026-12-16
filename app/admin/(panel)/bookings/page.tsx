@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageBody, PageHeader } from "@/components/admin/admin-shell";
 import { BookingsTable } from "@/components/admin/bookings-table";
+import { StudioFilter } from "@/components/admin/location-switcher";
 import { Pager, toQuery } from "@/components/admin/pager";
 import { DateField } from "@/components/ui/calendar";
 import { STATUS_LABEL } from "@/components/admin/booking-ui";
@@ -10,8 +11,10 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/menu";
 import type { BookingStatus } from "@/lib/booking-status";
 import { isDateKey } from "@/lib/time";
+import { cn } from "@/lib/utils";
 import { requirePageUser } from "@/server/admin/auth";
 import { BOOKING_SORTS, listBookings, PAGE_SIZE, type BookingFilters, type BookingSort } from "@/server/admin/bookings";
+import { getAdminScope, pickLocation } from "@/server/admin/locations";
 import { getCatalog } from "@/server/catalog";
 
 export const metadata: Metadata = { title: "Bookings" };
@@ -30,13 +33,16 @@ function one(value: string | string[] | undefined) {
 }
 
 export default async function BookingsPage({ searchParams }: PageProps<"/admin/bookings">) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const sp = await searchParams;
+  const scope = await getAdminScope(user);
+  const studio = pickLocation(scope, one(sp.studio));
   const status = one(sp.status);
   const q = one(sp.q)?.slice(0, 80);
   const sort = one(sp.sort);
   const filters: BookingFilters = {
     q,
+    locationId: studio ?? undefined,
     // A search looks across all dates unless a sort is picked.
     sort: BOOKING_SORTS.includes(sort as BookingSort) ? (sort as BookingSort) : q ? "newest" : "upcoming",
     status: status === "active" || STATUSES.includes(status as BookingStatus) ? (status as BookingFilters["status"]) : undefined,
@@ -45,8 +51,8 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
     page: Math.max(1, Number(one(sp.page)) || 1),
   };
   const [{ rows, total }, catalog] = await Promise.all([listBookings(filters), getCatalog()]);
-  const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
-  const pageHref = (page: number) => `/admin/bookings${toQuery({ ...filters, page })}`;
+  const artists = catalog.staff.map(({ id, name, serviceIds, locationIds }) => ({ id, name, serviceIds, locationIds }));
+  const pageHref = (page: number) => `/admin/bookings${toQuery({ ...filters, locationId: undefined, studio: studio ?? undefined, page })}`;
 
   return (
     <>
@@ -60,8 +66,17 @@ export default async function BookingsPage({ searchParams }: PageProps<"/admin/b
         }
       />
       <PageBody>
-        <form method="get" className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto]">
+        <form
+          method="get"
+          className={cn(
+            "mb-4 grid gap-2 sm:grid-cols-2",
+            scope.options.length > 1
+              ? "lg:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))_auto]"
+              : "lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto]",
+          )}
+        >
           <Input name="q" defaultValue={filters.q} placeholder="Name, phone or booking code" aria-label="Search" type="search" />
+          <StudioFilter value={studio} />
           <Select
             name="status"
             defaultValue={filters.status ?? ""}

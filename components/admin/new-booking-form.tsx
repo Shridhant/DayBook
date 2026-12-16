@@ -17,18 +17,25 @@ import { normalizeIndianMobile } from "@/lib/phone";
 import { formatDate, formatDuration, formatTime, isDateKey } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { AdminBooking } from "@/server/admin/bookings";
-import type { Catalog } from "@/server/catalog";
+import type { Catalog, CatalogService, CatalogStaff } from "@/server/catalog";
 import { CalendarClock, Scissors, UserRound } from "lucide-react";
 import { CLOSED_TEXT } from "./booking-ui";
 import { useAdminSlots } from "./use-admin-slots";
 
-/** `initialCustomer` pre-fills a returning customer (the profile's "Book again"). */
+/**
+ * `studio` and its menu come from the page, so the booking goes where the form says even if another
+ * tab switches studio meanwhile. `initialCustomer` pre-fills a returning customer (the profile's "Book again").
+ */
 export function NewBookingForm({
-  catalog,
+  studio,
+  showStudio,
+  menu,
   initialDate,
   initialCustomer,
 }: {
-  catalog: Catalog;
+  studio: { id: string; name: string };
+  showStudio: boolean;
+  menu: { categories: Catalog["categories"]; services: CatalogService[]; staff: CatalogStaff[] };
   initialDate: string;
   initialCustomer?: { name: string; phone: string };
 }) {
@@ -47,17 +54,17 @@ export function NewBookingForm({
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
-  const chosen = serviceIds.flatMap((id) => catalog.services.find((s) => s.id === id) ?? []);
+  const chosen = serviceIds.flatMap((id) => menu.services.find((s) => s.id === id) ?? []);
   const qualified = useMemo(
-    () => catalog.staff.filter((s) => serviceIds.every((id) => s.serviceIds.includes(id))),
-    [catalog.staff, serviceIds],
+    () => menu.staff.filter((s) => serviceIds.every((id) => s.serviceIds.includes(id))),
+    [menu.staff, serviceIds],
   );
   const effectiveStaff = qualified.some((s) => s.id === staffId) ? staffId : "";
   const total = chosen.reduce((sum, s) => sum + s.pricePaise, 0);
   const duration = chosen.reduce((sum, s) => sum + s.durationMin, 0);
 
   const times = useAdminSlots(
-    serviceIds.length && isDateKey(date) ? { date, serviceIds, staffId: effectiveStaff || undefined, refresh } : null,
+    serviceIds.length && isDateKey(date) ? { locationId: studio.id, date, serviceIds, staffId: effectiveStaff || undefined, refresh } : null,
   );
 
   function toggleService(id: string) {
@@ -80,6 +87,7 @@ export function NewBookingForm({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          locationId: studio.id,
           serviceIds,
           staffId: effectiveStaff || null,
           date,
@@ -119,11 +127,11 @@ export function NewBookingForm({
       <div className="min-w-0">
         <Section icon={Scissors} title="Services" description="Pick one or more; one artist does them back to back.">
           <div className="grid gap-x-6 gap-y-4 md:grid-cols-2">
-            {catalog.categories.map((category) => (
+            {menu.categories.map((category) => (
               <fieldset key={category.id}>
                 <legend className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{category.name}</legend>
                 <ul className="space-y-1">
-                  {catalog.services
+                  {menu.services
                     .filter((s) => s.categoryId === category.id)
                     .map((s) => (
                       <li key={s.id}>
@@ -235,6 +243,12 @@ export function NewBookingForm({
         <div className="card p-5">
           <h2 className="text-[14px] font-semibold">Summary</h2>
           <dl className="mt-3 space-y-1.5">
+            {showStudio && (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Studio</dt>
+                <dd className="text-right font-medium">{studio.name}</dd>
+              </div>
+            )}
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Services</dt>
               <dd className="text-right">{chosen.length ? chosen.map((s) => s.name).join(", ") : "—"}</dd>

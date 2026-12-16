@@ -14,7 +14,10 @@ import { formatDate, formatTime } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { getAdminBooking } from "@/server/admin/bookings";
 import { FRONT_DESK } from "@/server/admin/http";
-import { billingSetupProblem, getBillingSettings } from "@/server/billing";
+import { getAdminScope } from "@/server/admin/locations";
+import { sql } from "@/lib/db";
+import { menuAt } from "@/lib/studio-menu";
+import { billingSetupProblem, getStudioBilling } from "@/server/billing";
 import { getCatalog } from "@/server/catalog";
 
 export const metadata: Metadata = { title: "Check out" };
@@ -23,8 +26,10 @@ export default async function CheckoutPage({ params }: PageProps<"/admin/booking
   const user = await requirePageUser(FRONT_DESK);
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const [booking, settings, catalog] = await Promise.all([getAdminBooking(id), getBillingSettings(), getCatalog()]);
-  if (!booking) notFound();
+  const [booking, scope, catalog] = await Promise.all([getAdminBooking(id), getAdminScope(user), getCatalog()]);
+  // Another studio's visit looks like a missing one to a login kept to its own.
+  if (!booking || !scope.options.some((l) => l.id === booking.location.id)) notFound();
+  const settings = await getStudioBilling(sql, booking.location.id);
 
   const back = `/admin/today?date=${booking.date}&booking=${booking.id}`;
   const blocked = booking.bill
@@ -36,11 +41,12 @@ export default async function CheckoutPage({ params }: PageProps<"/admin/booking
         : billingSetupProblem(settings);
 
   const categories = new Map(catalog.categories.map((c) => [c.id, c.name]));
-  const menu = catalog.services.map((s) => ({ id: s.id, name: s.name, pricePaise: s.pricePaise, category: categories.get(s.categoryId) ?? "" }));
+  const here = menuAt(catalog, booking.location.id);
+  const menu = here.services.map((s) => ({ id: s.id, name: s.name, pricePaise: s.pricePaise, category: categories.get(s.categoryId) ?? "" }));
   // Bookable artists, plus this visit's artist if they've since left.
-  const artists = catalog.staff.some((s) => s.id === booking.staffId)
-    ? catalog.staff.map(({ id, name }) => ({ id, name }))
-    : [{ id: booking.staffId, name: booking.staffName }, ...catalog.staff.map(({ id, name }) => ({ id, name }))];
+  const artists = here.staff.some((s) => s.id === booking.staffId)
+    ? here.staff.map(({ id, name }) => ({ id, name }))
+    : [{ id: booking.staffId, name: booking.staffName }, ...here.staff.map(({ id, name }) => ({ id, name }))];
 
   return (
     <>
@@ -55,6 +61,7 @@ export default async function CheckoutPage({ params }: PageProps<"/admin/booking
             <span className="text-[15px] font-semibold">{booking.customer.name}</span>
             <span className="text-muted">
               {formatDate(booking.date)}, {formatTime(booking.startMin)} · with {booking.staffName}
+              {scope.several && ` at ${booking.location.name}`}
             </span>
             <Code>{booking.code}</Code>
           </section>

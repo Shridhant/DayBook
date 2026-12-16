@@ -19,7 +19,7 @@ const at = (time: string, date = DATE) => fromIst(date, timeToMinutes(time));
 
 beforeAll(async () => {
   await testSql`insert into opening_hours (weekday, opens_at, closes_at) values (${WEEKDAY}, '11:00', '20:00')
-                on conflict (weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
+                on conflict (location_id, weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
   const [cat] = await testSql`insert into service_categories (name, slug) values ('MB', ${`${tag}-cat`}) returning id`;
   const [gel] = await testSql`insert into services (category_id, name, slug, price_paise, duration_min)
                               values (${cat.id}, 'Gel', ${`${tag}-gel`}, 120000, 60) returning id`;

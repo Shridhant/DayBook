@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarPlus, Check, Hourglass, MessageCircle, TriangleAlert } from "lucide-react";
+import { CalendarPlus, Check, Hourglass, MessageCircle, Navigation, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { formatDate, formatInstantTime, toIst } from "@/lib/time";
 import { site, whatsappLink } from "@/lib/site";
 import { useMotionSafe } from "@/lib/use-motion-safe";
 import { cn } from "@/lib/utils";
+import type { CatalogLocation } from "@/server/catalog";
 import type { HoldDto } from "./api";
 
 export type Outcome = "confirmed" | "processing" | "needs_review";
@@ -28,13 +29,27 @@ const copy: Record<Outcome, { title: string; body: string }> = {
   },
 };
 
-export function Confirmation({ outcome, hold, onBookAnother }: { outcome: Outcome; hold: HoldDto; onBookAnother: () => void }) {
+export function Confirmation({
+  outcome,
+  hold,
+  location,
+  several,
+  onBookAnother,
+}: {
+  outcome: Outcome;
+  hold: HoldDto;
+  /** Where it is; named only when the salon has several studios. */
+  location: CatalogLocation;
+  several: boolean;
+  onBookAnother: () => void;
+}) {
+  const { address, mapsUrl } = location.contact;
   const m = useMotionSafe({ initial: { scale: 0.6, opacity: 0 }, animate: { scale: 1, opacity: 1 } }, ICON_SPRING);
   const start = new Date(hold.startsAt);
   const when = `${formatDate(toIst(start).date)}, ${formatInstantTime(start)}`;
   const services = hold.items.map((i) => i.name).join(", ");
   const Icon = outcome === "confirmed" ? Check : outcome === "processing" ? Hourglass : TriangleAlert;
-  const whatsapp = whatsappLink(`Hi! My booking ${hold.code} is on ${when} (${services}).`);
+  const whatsapp = whatsappLink(`Hi! My booking ${hold.code} is on ${when}${several ? ` at ${location.name}` : ""} (${services}).`, location.contact.whatsapp);
   const manageHref = `/booking/${hold.code}?k=${hold.manageKey}`;
 
   function addToCalendar() {
@@ -42,11 +57,11 @@ export function Confirmation({ outcome, hold, onBookAnother }: { outcome: Outcom
       `${hold.code}.ics`,
       buildIcs({
         uid: `${hold.bookingId}@daybook`,
-        title: `${site.name}: ${services}`,
+        title: `${several ? `${site.name}, ${location.name}` : site.name}: ${services}`,
         start,
         end: new Date(hold.endsAt),
         description: `Booking ${hold.code} with ${hold.staff.name}. Manage it: ${window.location.origin}${manageHref}`,
-        location: site.address || undefined,
+        location: address || (several ? `${site.name}, ${location.name}` : undefined),
       }),
     );
   }
@@ -74,6 +89,8 @@ export function Confirmation({ outcome, hold, onBookAnother }: { outcome: Outcom
         </div>
         <dl className="mt-4 space-y-2 border-t border-line pt-4 text-[15px]">
           <Row label="When" value={when} />
+          {several && <Row label="Studio" value={location.name} />}
+          {address && <Row label="Address" value={address} />}
           <Row label="Artist" value={hold.staff.name} />
           <Row label="Services" value={services} />
           {hold.amountDueNowPaise > 0 && <Row label="Paid online" value={formatINR(hold.amountDueNowPaise)} />}
@@ -90,10 +107,17 @@ export function Confirmation({ outcome, hold, onBookAnother }: { outcome: Outcom
         )}
       </div>
 
-      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
         {outcome !== "needs_review" && (
           <Button size="pub-md" onClick={addToCalendar}>
             <CalendarPlus /> Add to calendar
+          </Button>
+        )}
+        {mapsUrl && (
+          <Button asChild size="pub-md">
+            <a href={mapsUrl} target="_blank" rel="noopener noreferrer">
+              <Navigation /> Get directions
+            </a>
           </Button>
         )}
         {whatsapp && (

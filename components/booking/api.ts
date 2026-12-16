@@ -49,8 +49,8 @@ export type AvailabilityDto = {
   slots: SlotDto[];
 };
 
-export function fetchAvailability(params: { date: string; serviceIds: string[]; staffId: string | null }, signal?: AbortSignal) {
-  const query = new URLSearchParams({ date: params.date, services: params.serviceIds.join(",") });
+export function fetchAvailability(params: { date: string; locationId: string; serviceIds: string[]; staffId: string | null }, signal?: AbortSignal) {
+  const query = new URLSearchParams({ date: params.date, services: params.serviceIds.join(","), studio: params.locationId });
   if (params.staffId) query.set("staff", params.staffId);
   return request<AvailabilityDto>(`/api/bookings/availability?${query}`, { signal });
 }
@@ -69,6 +69,7 @@ export type HoldDto = {
 };
 
 export function createHold(body: {
+  locationId: string;
   serviceIds: string[];
   staffId: string | null;
   date: string;

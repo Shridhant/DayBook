@@ -8,8 +8,8 @@ const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "
 
 /* ---------- Weekly shifts ---------- */
 
-export type ShiftInput = { weekday: number; start: string; end: string };
-export type Shift = { weekday: number; start: number; end: number };
+export type ShiftInput = { weekday: number; start: string; end: string; locationId: string };
+export type Shift = { weekday: number; start: number; end: number; locationId: string };
 
 export const MAX_SHIFTS_PER_DAY = 3;
 
@@ -28,7 +28,7 @@ export function validateShifts(input: ShiftInput[]): { shifts: Shift[] } | { err
     }
     if (start % 5 !== 0 || end % 5 !== 0) return { error: `Use 5-minute steps for ${WEEKDAY_NAMES[s.weekday]}.` };
     if (end <= start) return { error: `On ${WEEKDAY_NAMES[s.weekday]}, the end time must be after the start time.` };
-    shifts.push({ weekday: s.weekday, start, end });
+    shifts.push({ weekday: s.weekday, start, end, locationId: s.locationId });
   }
 
   shifts.sort((a, b) => a.weekday - b.weekday || a.start - b.start);
@@ -42,10 +42,10 @@ export function validateShifts(input: ShiftInput[]): { shifts: Shift[] } | { err
   return { shifts };
 }
 
-/** Bookings (IST weekday + minutes) not fully covered by any shift on their weekday. */
-export function outsideShifts<T extends { weekday: number; startMin: number; endMin: number }>(bookings: T[], shifts: Shift[]): T[] {
+/** Bookings (IST weekday + minutes) not fully covered by any shift at their studio on their weekday. */
+export function outsideShifts<T extends { weekday: number; startMin: number; endMin: number; locationId: string }>(bookings: T[], shifts: Shift[]): T[] {
   return bookings.filter(
-    (b) => !shifts.some((s) => s.weekday === b.weekday && s.start <= b.startMin && b.endMin <= s.end),
+    (b) => !shifts.some((s) => s.weekday === b.weekday && s.locationId === b.locationId && s.start <= b.startMin && b.endMin <= s.end),
   );
 }
 

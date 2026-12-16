@@ -558,7 +558,8 @@ Touch-first versions of the app components. **Every input is at least 16px** (iO
 | Element | Spec |
 |---|---|
 | Page | Single column `max-w-[640px]` on mobile and `md`; from `lg`, a 2-column layout: steps (7/12) + sticky summary card (5/12, `top-24`). |
-| Progress | Step labels on `md+` ("Services · Artist · Time · Details · Pay"); on mobile "Step 2 of 5" + a 4px progress bar (`bg-hover`, fill `bg-brand`, width animates on `PILL_SPRING`). |
+| Studio (several studios only) | First step: one `OptionCard` row per studio with a pin in an `accent-soft` circle, name, address and today's hours. |
+| Progress | Step labels on `md+` ("Services · Artist · Time · Details · Pay", with "Studio" first if there are several); on mobile "Step 2 of 5" + a 4px progress bar (`bg-hover`, fill `bg-brand`, width animates on `PILL_SPRING`). |
 | Step title | 22px / 24px `md`, `font-semibold tracking-[-0.02em]` |
 | Service row (selectable) | `min-h-16 rounded-xl border border-line p-4`, name + duration left, price right, checkbox circle `size-6`. Selected: `border-brand bg-accent-soft`, check `bg-accent text-white`. |
 | Technician card | Avatar `size-14 rounded-full`, name, specialties. 2-column grid on mobile. First option is always **Any available** (icon tile in place of a photo). Selected: `ring-2 ring-brand`. |

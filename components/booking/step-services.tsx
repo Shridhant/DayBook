@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { Alert } from "@/components/ui/alert";
 import { OptionCard } from "@/components/ui/choice";
 import { Eyebrow } from "@/components/ui/page-section";
 import { formatINR } from "@/lib/money";
@@ -9,20 +10,28 @@ import type { Catalog } from "@/server/catalog";
 import { StepHeading } from "./step-heading";
 
 export function ServicesStep({
-  catalog,
+  menu,
+  notice,
   selected,
   onToggle,
 }: {
-  catalog: Catalog;
+  /** What can be booked, with the chosen studio's prices (lib/studio-menu.ts). */
+  menu: Pick<Catalog, "categories" | "services">;
+  notice: string | null;
   selected: string[];
   onToggle: (serviceId: string) => void;
 }) {
   return (
     <section aria-labelledby="step-services">
       <StepHeading id="step-services" title="What would you like?" hint="Pick one or more. Your artist does them back to back." />
+      {notice && (
+        <Alert tone="warning" className="mt-6">
+          {notice}
+        </Alert>
+      )}
       <div className="mt-6 space-y-8">
-        {catalog.categories.map((category) => {
-          const services = catalog.services.filter((s) => s.categoryId === category.id);
+        {menu.categories.map((category) => {
+          const services = menu.services.filter((s) => s.categoryId === category.id);
           return (
             <div key={category.id}>
               <Eyebrow>{category.name}</Eyebrow>

@@ -175,7 +175,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
     },
   });
 
-  const live = useLiveSchedule({ date: schedule.date, version: schedule.version, paused: Boolean(drag) || confirmOpen });
+  const live = useLiveSchedule({ date: schedule.date, locationId: schedule.locationId, version: schedule.version, paused: Boolean(drag) || confirmOpen });
 
   // A refresh brought in bookings nobody here made (online, or a colleague's): say so, and mark them.
   useEffect(() => {
@@ -301,7 +301,7 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
                   <div className="min-w-0">
                     <p className="truncate text-[14px] font-medium">{staff.name}</p>
                     <p className="truncate text-[11px] text-muted tabular-nums">
-                      {staff.shifts.length ? staff.shifts.map((s) => `${shortTime(s.start)}–${shortTime(s.end)}`).join(", ") : "Not on shift"}
+                      {staff.shifts.length ? staff.shifts.map((s) => `${shortTime(s.start)}–${shortTime(s.end)}`).join(", ") : staff.elsewhere ? `At ${staff.elsewhere}` : "Not on shift"}
                     </p>
                   </div>
                 </div>

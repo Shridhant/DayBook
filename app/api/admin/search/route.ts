@@ -6,8 +6,8 @@ import { searchAdmin } from "@/server/admin/search";
 
 const querySchema = z.object({ q: z.string().trim().max(80) });
 
-export const GET = adminRoute({ roles: FRONT_DESK }, async ({ request }) => {
+export const GET = adminRoute({ roles: FRONT_DESK }, async ({ request, user }) => {
   const parsed = querySchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!parsed.success) throw new AdminError(400, "invalid_request", "Invalid search.");
-  return Response.json(await searchAdmin(parsed.data.q), { headers: { "Cache-Control": "no-store" } });
+  return Response.json(await searchAdmin(parsed.data.q, user.locationId), { headers: { "Cache-Control": "no-store" } });
 });

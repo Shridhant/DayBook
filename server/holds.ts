@@ -4,6 +4,7 @@ import type { Paise } from "@/lib/money";
 import type { DateKey } from "@/lib/time";
 import { getAvailability } from "./availability-query";
 import { insertBooking, loadServicesInOrder } from "./booking-insert";
+import { resolveBookingLocation } from "./locations";
 import { bookingAmount, totalPrice, type BookingAmountSettings } from "@/lib/pricing";
 
 export { generateBookingCode } from "./booking-insert";
@@ -18,6 +19,8 @@ export { generateBookingCode } from "./booking-insert";
  */
 
 export type HoldRequest = {
+  /** The studio. Optional only while the salon has one (resolveBookingLocation). */
+  locationId?: string | null;
   serviceIds: string[];
   /** A specific technician, or undefined for "Any available". */
   staffId?: string;
@@ -50,9 +53,12 @@ export class HoldError extends Error {
 }
 
 export async function createHold(request: HoldRequest): Promise<Hold> {
+  const locationId = await resolveBookingLocation(request.locationId);
+
   // 1. Fresh availability. This applies every rule (qualification, shifts, leave, lead time,
   //    window) and ranks technicians for "Any available".
   const availability = await getAvailability({
+    locationId,
     date: request.date,
     serviceIds: request.serviceIds,
     staffId: request.staffId,
@@ -67,7 +73,7 @@ export async function createHold(request: HoldRequest): Promise<Hold> {
   const [settings] = await sql<
     { booking_amount_type: "fixed" | "percent"; booking_amount_fixed_paise: number; booking_amount_percent: number; hold_minutes: number }[]
   >`select booking_amount_type, booking_amount_fixed_paise, booking_amount_percent, hold_minutes from settings`;
-  const items = await loadServicesInOrder(request.serviceIds);
+  const items = await loadServicesInOrder(request.serviceIds, locationId);
 
   const priced = items.map((s) => ({ pricePaise: s.price_paise, bookingAmountOverridePaise: s.booking_amount_override_paise }));
   const amountSettings: BookingAmountSettings =
@@ -93,6 +99,7 @@ export async function createHold(request: HoldRequest): Promise<Hold> {
              where customer_id = ${customer.id} and status = 'pending'`;
 
     const booking = await insertBooking(tx, {
+      locationId,
       customerId: customer.id,
       customerEmail: request.customer.email ?? null,
       candidateStaffIds: slot.staffIds,

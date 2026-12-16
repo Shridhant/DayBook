@@ -4,18 +4,16 @@ import { motion, useReducedMotion } from "motion/react";
 import { PILL_SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
-export const STEP_LABELS = ["Services", "Artist", "Time", "Details", "Pay"] as const;
-
 /** DESIGN.md §11.5 Progress: labels on md+, "Step n of 5" with a bar on phones. */
-export function BookingProgress({ step, onJump }: { step: number; onJump: (step: number) => void }) {
+export function BookingProgress({ labels, step, onJump }: { labels: string[]; step: number; onJump: (step: number) => void }) {
   const reduce = useReducedMotion();
-  const total = STEP_LABELS.length;
+  const total = labels.length;
 
   return (
     <nav aria-label="Booking progress">
       <div className="md:hidden">
         <p className="text-[14px] font-medium text-muted">
-          Step {step + 1} of {total} · <span className="text-ink">{STEP_LABELS[step]}</span>
+          Step {step + 1} of {total} · <span className="text-ink">{labels[step]}</span>
         </p>
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
           <motion.div
@@ -28,7 +26,7 @@ export function BookingProgress({ step, onJump }: { step: number; onJump: (step:
       </div>
 
       <ol className="hidden items-center gap-2 md:flex">
-        {STEP_LABELS.map((label, i) => {
+        {labels.map((label, i) => {
           const done = i < step;
           const current = i === step;
           return (

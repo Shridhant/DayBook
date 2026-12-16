@@ -60,6 +60,7 @@ async function book(o: {
 const filters = (f: Partial<ReportFilters> = {}): ReportFilters => ({
   from: "2021-03-01",
   to: "2021-03-02",
+  locationId: null,
   staffId: ids.staff,
   categoryId: null,
   source: null,

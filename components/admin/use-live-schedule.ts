@@ -14,7 +14,7 @@ const POLL_MS = 15_000;
 
 export type LiveStatus = "live" | "offline";
 
-export function useLiveSchedule({ date, version, paused }: { date: string; version: string; paused: boolean }): LiveStatus {
+export function useLiveSchedule({ date, locationId, version, paused }: { date: string; locationId: string; version: string; paused: boolean }): LiveStatus {
   const router = useRouter();
   const [status, setStatus] = useState<LiveStatus>("live");
   /** The newest version we've seen or asked the server to render. */
@@ -32,7 +32,7 @@ export function useLiveSchedule({ date, version, paused }: { date: string; versi
     if (document.visibilityState !== "visible" || inFlight.current) return;
     inFlight.current = true;
     try {
-      const response = await fetch(`/api/admin/schedule/version?date=${date}`, { cache: "no-store" });
+      const response = await fetch(`/api/admin/schedule/version?date=${date}&studio=${locationId}`, { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
       const { version: remote } = (await response.json()) as { version: string };
       setStatus("live");
@@ -45,7 +45,7 @@ export function useLiveSchedule({ date, version, paused }: { date: string; versi
     } finally {
       inFlight.current = false;
     }
-  }, [date, router]);
+  }, [date, locationId, router]);
 
   useEffect(() => {
     pausedRef.current = paused;

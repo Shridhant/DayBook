@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requireApiUser } from "@/server/admin/auth";
-import { AdminBookingError, applyBookingAction } from "@/server/admin/bookings";
+import { AdminBookingError, applyBookingAction, isAtLocation } from "@/server/admin/bookings";
 
 /** PATCH /api/admin/bookings/:id  { action: complete | no_show | cancel | reopen, reason? } */
 
@@ -25,6 +25,10 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/admin/book
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!z.uuid().safeParse(id).success || !parsed.success) {
     return Response.json({ error: "invalid_request", message: "Invalid request." }, { status: 400 });
+  }
+
+  if (user.locationId && !(await isAtLocation(id, user.locationId))) {
+    return Response.json({ error: "not_found", message: "Booking not found." }, { status: 404 });
   }
 
   try {

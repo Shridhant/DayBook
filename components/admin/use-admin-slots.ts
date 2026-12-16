@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 export type AdminSlot = { minutes: number; label: string; freeStaff: number };
 
 export type SlotsQuery = {
+  locationId: string;
   date: string;
   serviceIds: string[];
   staffId?: string;
@@ -23,7 +24,7 @@ export function useAdminSlots(query: SlotsQuery | null) {
   useEffect(() => {
     if (!key || !query) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ date: query.date, services: query.serviceIds.join(",") });
+    const params = new URLSearchParams({ studio: query.locationId, date: query.date, services: query.serviceIds.join(",") });
     if (query.staffId) params.set("staff", query.staffId);
     if (query.ignoreBookingId) params.set("ignore", query.ignoreBookingId);
     fetch(`/api/admin/availability?${params}`, { signal: controller.signal })

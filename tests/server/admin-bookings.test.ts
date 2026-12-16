@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "@/lib/db";
 import { addDays, istToday, timeToMinutes, weekdayOf } from "@/lib/time";
 import { applyBookingAction, createAdminBooking, getDaySchedule, listBookings, type AdminBooking } from "@/server/admin/bookings";
-import { cleanupBookingEvents, testSql } from "../helpers/test-db";
+import { cleanupBookingEvents, MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /** Admin booking operations against the TEST database. Uses today+6 (its own weekday). */
 
@@ -14,7 +14,7 @@ const PHONES = ["8300000001", "8300000002", "8300000003", "8300000004"];
 
 beforeAll(async () => {
   await testSql`insert into opening_hours (weekday, opens_at, closes_at) values (${WEEKDAY}, '11:00', '20:00')
-                on conflict (weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
+                on conflict (location_id, weekday) do update set opens_at = '11:00', closes_at = '20:00'`;
   const [cat] = await testSql`insert into service_categories (name, slug) values ('AD', ${`${tag}-cat`}) returning id`;
   const [gel] = await testSql`insert into services (category_id, name, slug, price_paise, duration_min)
                               values (${cat.id}, 'Gel', ${`${tag}-gel`}, 120000, 60) returning id`;
@@ -41,6 +41,7 @@ afterAll(async () => {
 
 function walkIn(time: string, phone: string, name = "Walk In") {
   return createAdminBooking({
+    locationId: MAIN_STUDIO,
     serviceIds: [ids.gel],
     date: DATE,
     startMinutes: timeToMinutes(time),
@@ -98,7 +99,7 @@ describe("applyBookingAction", () => {
 
 describe("schedule and list", () => {
   it("returns the day's staff, shifts and bookings in IST minutes", async () => {
-    const day = await getDaySchedule(DATE);
+    const day = await getDaySchedule(DATE, MAIN_STUDIO);
     expect(day.opening).toEqual({ start: 660, end: 1200 });
     const a = day.staff.find((s) => s.id === ids.a);
     expect(a?.shifts).toEqual([{ start: 660, end: 1200 }]);

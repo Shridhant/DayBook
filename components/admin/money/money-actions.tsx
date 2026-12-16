@@ -43,7 +43,7 @@ export function PrintButton({ label = "Print" }: { label?: string }) {
 }
 
 /** Count the drawer: shows over/short as you type; a difference needs a note. */
-export function CloseDayForm({ date, expectedPaise, initial }: { date: string; expectedPaise: number; initial?: { countedPaise: number; note: string | null } }) {
+export function CloseDayForm({ locationId, date, expectedPaise, initial }: { locationId: string; date: string; expectedPaise: number; initial?: { countedPaise: number; note: string | null } }) {
   const { run, busy } = useMutation();
   const [counted, setCounted] = useState(initial ? String(initial.countedPaise / 100) : "");
   const [note, setNote] = useState(initial?.note ?? "");
@@ -58,7 +58,7 @@ export function CloseDayForm({ date, expectedPaise, initial }: { date: string; e
         e.preventDefault();
         if (paise === null || needsNote) return;
         await run(
-          () => adminFetch("/api/admin/money/close", { method: "POST", body: { date, counted: paise / 100, note: note.trim() || null } }),
+          () => adminFetch("/api/admin/money/close", { method: "POST", body: { locationId, date, counted: paise / 100, note: note.trim() || null } }),
           "Drawer counted",
         );
       }}
@@ -84,7 +84,7 @@ export function CloseDayForm({ date, expectedPaise, initial }: { date: string; e
 }
 
 /** "Count again" for a day already closed: the same form in a dialog. */
-export function RecountButton(props: { date: string; expectedPaise: number; initial: { countedPaise: number; note: string | null } }) {
+export function RecountButton(props: { locationId: string; date: string; expectedPaise: number; initial: { countedPaise: number; note: string | null } }) {
   const [open, setOpen] = useState(false);
   return (
     <>

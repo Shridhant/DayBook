@@ -31,7 +31,7 @@ export default async function BookPage() {
       </header>
 
       <main>
-        {/* BookingFlow reads ?service= / ?staff= via useSearchParams, which needs a Suspense boundary. */}
+        {/* BookingFlow reads ?studio= / ?service= / ?staff= via useSearchParams, which needs a Suspense boundary. */}
         <Suspense fallback={<BookingSkeleton />}>
           <BookingFlow catalog={catalog} />
         </Suspense>

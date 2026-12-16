@@ -19,6 +19,7 @@ import type { AdminBooking, AdminRefund } from "@/server/admin/bookings";
 import { adminFetch } from "./admin-kit";
 import { useShellUser } from "./admin-shell";
 import { SOURCE_LABEL, STATUS_LABEL, STATUS_TONE } from "./booking-ui";
+import { useAdminScope } from "./location-switcher";
 import { MoveBookingDialog, type MoveArtist } from "./move-booking-dialog";
 
 const ACTION_UI: Record<Exclude<AdminAction, "cancel">, { label: string; icon: typeof Check; variant: "primary" | "secondary" }> = {
@@ -114,6 +115,9 @@ export function BookingSheet({
 }) {
   const toast = useToast();
   const isOwner = useShellUser()?.role === "owner";
+  const scope = useAdminScope();
+  // A customer's history covers every studio, but a login kept to one only acts on its own.
+  const readOnly = Boolean(booking && !scope.options.some((l) => l.id === booking.location.id));
   const [busy, setBusy] = useState<AdminAction | "refund" | "void" | null>(null);
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
@@ -195,13 +199,13 @@ export function BookingSheet({
 
   // The sheet only renders after a click (client-side), so reading the clock here is safe.
   const now = new Date();
-  const allowed = booking ? availableActions(booking.status, new Date(booking.startsAt), now) : [];
+  const allowed = booking && !readOnly ? availableActions(booking.status, new Date(booking.startsAt), now) : [];
   // The front desk finishes a visit by checking it out (which marks it completed). A billed visit
   // can't be reopened until the owner voids its bill.
-  const canCheckOut = Boolean(booking && !booking.bill && (allowed.includes("complete") || booking.status === "completed"));
+  const canCheckOut = Boolean(booking && !readOnly && !booking.bill && (allowed.includes("complete") || booking.status === "completed"));
   const actions = allowed.filter((a) => a !== "complete" && !(a === "reopen" && booking?.bill));
-  const noShowLater = booking?.status === "confirmed" && new Date(booking.startsAt) > now;
-  const movable = Boolean(booking && artists && canMove(booking.status));
+  const noShowLater = !readOnly && booking?.status === "confirmed" && new Date(booking.startsAt) > now;
+  const movable = Boolean(booking && !readOnly && artists && canMove(booking.status));
   const dueAtStudio = booking ? Math.max(0, booking.totalPaise - booking.paidPaise) : 0;
   const phoneE164 = booking ? toE164(booking.customer.phone) : null;
   const profileHref = booking ? `/admin/customers/${booking.customer.id}` : "";
@@ -230,7 +234,11 @@ export function BookingSheet({
                 <p className="text-[15px] font-semibold">
                   {formatDate(booking.date)}, {formatTime(booking.startMin)} – {formatTime(booking.endMin)}
                 </p>
-                <p className="text-muted">with {booking.staffName}</p>
+                <p className="text-muted">
+                  with {booking.staffName}
+                  {scope.several && ` at ${booking.location.name}`}
+                </p>
+                {readOnly && <p className="mt-1 text-[12px] text-muted">That studio&apos;s front desk looks after this booking.</p>}
               </section>
 
               <section className="card p-3">

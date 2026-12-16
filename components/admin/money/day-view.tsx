@@ -13,7 +13,7 @@ import type { BillRow, DayMoney, NotBilled, TipsOwed } from "@/server/money";
 import { CloseDayForm, PayTipsButton, RecountButton } from "./money-actions";
 
 /** End of day: what the day's bills took, the cash drawer count, tips and the bills themselves. */
-export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney; today: DateKey; canClose: boolean; tipsOwed: TipsOwed[] | null }) {
+export function DayMoneyView({ day, today, canClose, tipsOwed, several }: { day: DayMoney; several: boolean; today: DateKey; canClose: boolean; tipsOwed: TipsOwed[] | null }) {
   const isToday = day.date === today;
   const counterMethods = (["upi", "cash", "card"] as const).filter((m) => day.taken[m] > 0);
   const billCount = `${day.bills.length} bill${day.bills.length === 1 ? "" : "s"}`;
@@ -90,10 +90,10 @@ export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney
           )}
           <div className="mt-4 border-t border-line pt-4">
             {day.close ? (
-              <ClosedDay close={day.close} date={day.date} canClose={canClose} expectedNow={day.drawer.expectedPaise} />
+              <ClosedDay locationId={day.locationId} close={day.close} date={day.date} canClose={canClose} expectedNow={day.drawer.expectedPaise} />
             ) : canClose ? (
               <div data-print-hide>
-                <CloseDayForm date={day.date} expectedPaise={day.drawer.expectedPaise} />
+                <CloseDayForm locationId={day.locationId} date={day.date} expectedPaise={day.drawer.expectedPaise} />
               </div>
             ) : (
               <p className="text-[13px] text-muted">{day.date > today ? "This day hasn't happened yet." : "Nobody counted the drawer this day."}</p>
@@ -127,7 +127,7 @@ export function DayMoneyView({ day, today, canClose, tipsOwed }: { day: DayMoney
       </div>
 
       {tipsOwed && (
-        <Section icon={HandCoins} title="Tips owed" description="Tips are paid later. Everything since each artist was last paid." className="mb-0">
+        <Section icon={HandCoins} title="Tips owed" description={`Tips are paid later. Everything since each artist was last paid${several ? ", at every studio" : ""}.`} className="mb-0">
           {tipsOwed.length === 0 ? (
             <p className="text-[13px] text-muted">No tips owed.</p>
           ) : (
@@ -222,7 +222,7 @@ function NotBilledVisits({ visits, date }: { visits: NotBilled[]; date: DateKey 
   );
 }
 
-function ClosedDay({ close, date, canClose, expectedNow }: { close: NonNullable<DayMoney["close"]>; date: DateKey; canClose: boolean; expectedNow: number }) {
+function ClosedDay({ locationId, close, date, canClose, expectedNow }: { locationId: string; close: NonNullable<DayMoney["close"]>; date: DateKey; canClose: boolean; expectedNow: number }) {
   const diff = close.overShortPaise;
   return (
     <div className="space-y-2">
@@ -241,7 +241,7 @@ function ClosedDay({ close, date, canClose, expectedNow }: { close: NonNullable<
         </p>
         {canClose && (
           <span data-print-hide>
-            <RecountButton date={date} expectedPaise={expectedNow} initial={{ countedPaise: close.countedPaise, note: close.note }} />
+            <RecountButton locationId={locationId} date={date} expectedPaise={expectedNow} initial={{ countedPaise: close.countedPaise, note: close.note }} />
           </span>
         )}
       </div>
@@ -263,9 +263,9 @@ function Line({ label, value, strong, muted }: { label: ReactNode; value: ReactN
 }
 
 /** Bills as a table: number, customer, how it was paid, total and tip. `timeOnly` for a single day. */
-export function BillsTable({ rows, timeOnly }: { rows: BillRow[]; timeOnly?: boolean }) {
+export function BillsTable({ rows, timeOnly, showStudio }: { rows: BillRow[]; timeOnly?: boolean; showStudio?: boolean }) {
   return (
-    <div className="card thin-scroll overflow-x-auto">
+    <div className="card thin-scroll relative overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr>
@@ -288,6 +288,7 @@ export function BillsTable({ rows, timeOnly }: { rows: BillRow[]; timeOnly?: boo
               </td>
               <td className="td whitespace-nowrap">
                 <Code className={cn(b.status === "void" && "line-through")}>{b.number}</Code>
+                {showStudio && <span className="block text-xs text-muted">{b.locationName}</span>}
                 {b.status === "void" && b.voidReason && <span className="block max-w-48 truncate text-xs">{b.voidReason}</span>}
               </td>
               <td className="td min-w-32">

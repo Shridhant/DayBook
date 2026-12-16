@@ -31,6 +31,7 @@ export function isPgError(error: unknown, code: string, constraint?: string): bo
 export type BookingItemInput = { id: string; name: string; price_paise: number; duration_min: number };
 
 export type InsertBookingParams = {
+  locationId: string;
   customerId: string;
   /** Where this booking's emails go (the address typed for it); null for front-desk bookings. */
   customerEmail: string | null;
@@ -62,9 +63,9 @@ export async function insertBooking(tx: TransactionSql, p: InsertBookingParams):
       try {
         return await tx.savepoint(async (sp) => {
           const [row] = await sp<{ id: string; hold_expires_at: Date | null }[]>`
-            insert into bookings (code, customer_id, customer_email, staff_id, starts_at, ends_at, status, source,
+            insert into bookings (location_id, code, customer_id, customer_email, staff_id, starts_at, ends_at, status, source,
                                   total_paise, amount_due_now_paise, hold_expires_at, notes, created_by_user_id)
-            values (${code}, ${p.customerId}, ${p.customerEmail}, ${staffId}, ${p.startsAt}, ${p.endsAt}, ${p.status}, ${p.source},
+            values (${p.locationId}, ${code}, ${p.customerId}, ${p.customerEmail}, ${staffId}, ${p.startsAt}, ${p.endsAt}, ${p.status}, ${p.source},
                     ${p.totalPaise}, ${p.amountDueNowPaise},
                     ${p.holdMinutes === null ? null : sp`now() + make_interval(mins => ${p.holdMinutes})`},
                     ${p.notes}, ${p.createdByUserId})
@@ -94,11 +95,15 @@ export async function insertBooking(tx: TransactionSql, p: InsertBookingParams):
 
 export type ServiceRow = BookingItemInput & { booking_amount_override_paise: number | null };
 
-/** Active services in the order given (the customer's order), or AvailabilityError if any is missing. */
-export async function loadServicesInOrder(serviceIds: string[]): Promise<ServiceRow[]> {
+/**
+ * Active services in the order given (the customer's order), at this studio's prices, or
+ * AvailabilityError if any is missing.
+ */
+export async function loadServicesInOrder(serviceIds: string[], locationId: string): Promise<ServiceRow[]> {
   const rows = await sql<ServiceRow[]>`
-    select id, name, price_paise, duration_min, booking_amount_override_paise
-    from services where active and id in ${sql(serviceIds)}`;
+    select s.id, s.name, coalesce(lp.price_paise, s.price_paise) as price_paise, s.duration_min, s.booking_amount_override_paise
+    from services s left join service_location_prices lp on lp.service_id = s.id and lp.location_id = ${locationId}
+    where s.active and s.id in ${sql(serviceIds)}`;
   const ordered = serviceIds.map((id) => rows.find((r) => r.id === id));
   if (ordered.some((s) => s === undefined)) {
     throw new AvailabilityError("unknown_service", "One or more services are unavailable.");

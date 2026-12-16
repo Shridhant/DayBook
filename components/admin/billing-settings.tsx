@@ -24,7 +24,7 @@ const MODE_HINT: Record<GstMode, string> = {
 };
 
 /** Owner only: how bills at the counter are made (Settings → Billing and GST). `fy`: this financial year, for examples. */
-export function BillingSettingsSection({ settings, drawer, fy }: { settings: BillingSettings; drawer: MoneySettings; fy: number }) {
+export function BillingSettingsSection({ settings, drawer, fy, several }: { settings: BillingSettings; drawer: MoneySettings; fy: number; several: boolean }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [session, setSession] = useState(0);
   const open = (p: Panel) => {
@@ -36,7 +36,7 @@ export function BillingSettingsSection({ settings, drawer, fy }: { settings: Bil
 
   return (
     <>
-      <Section icon={ReceiptText} title="Billing and GST" description="How bills are made when a visit is checked out." className="overflow-hidden">
+      <Section icon={ReceiptText} title="Billing and GST" description={`How bills are made when a visit is checked out.${several ? " Studios with their own GSTIN, address, letters or float (above) use those instead." : ""}`} className="overflow-hidden">
         <Rows>
           <Row
             label="GST"

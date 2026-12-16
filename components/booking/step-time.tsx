@@ -8,8 +8,8 @@ import { SlotChip } from "@/components/ui/choice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { addDays, formatDate, istToday, weekdayOf } from "@/lib/time";
 import { useIsClient } from "@/lib/use-is-client";
-import type { Catalog } from "@/server/catalog";
-import { ApiError, fetchAvailability, type AvailabilityDto, type SlotDto } from "./api";
+import type { CatalogLocation } from "@/server/catalog";
+import { ApiError, type AvailabilityDto, type SlotDto } from "./api";
 import { StepHeading } from "./step-heading";
 
 const GROUPS = [
@@ -28,7 +28,8 @@ const closedMessages: Record<NonNullable<AvailabilityDto["closedReason"]>, strin
 type Result = { key: string; data?: AvailabilityDto; error?: string };
 
 export function TimeStep({
-  catalog,
+  location,
+  bookingWindowDays,
   serviceIds,
   staffId,
   date,
@@ -37,10 +38,12 @@ export function TimeStep({
   notice,
   onPick,
   onDate,
-  fetcher = fetchAvailability,
+  fetcher,
   title = "When suits you?",
 }: {
-  catalog: Catalog;
+  /** The studio, for its closed days. Without one every day is offered and the server decides. */
+  location: CatalogLocation | undefined;
+  bookingWindowDays: number;
   serviceIds: string[];
   staffId: string | null;
   date: string | null;
@@ -50,8 +53,8 @@ export function TimeStep({
   notice: string | null;
   onPick: (date: string, slot: SlotDto) => void;
   onDate: (date: string) => void;
-  /** Where times come from (the manage page loads them for an existing booking). */
-  fetcher?: (params: { date: string; serviceIds: string[]; staffId: string | null }, signal?: AbortSignal) => Promise<AvailabilityDto>;
+  /** Where times come from: a new booking, or an existing one being moved. */
+  fetcher: (params: { date: string; serviceIds: string[]; staffId: string | null }, signal?: AbortSignal) => Promise<AvailabilityDto>;
   title?: string;
 }) {
   const isClient = useIsClient();
@@ -60,12 +63,12 @@ export function TimeStep({
   const days = useMemo(() => {
     if (!isClient) return [];
     const today = istToday();
-    const closures = new Set(catalog.closures);
-    return Array.from({ length: catalog.bookingWindowDays }, (_, i) => {
+    const closures = new Set(location?.closures);
+    return Array.from({ length: bookingWindowDays }, (_, i) => {
       const key = addDays(today, i);
-      return { key, closed: !catalog.openingHours[weekdayOf(key)] || closures.has(key) };
+      return { key, closed: location !== undefined && (!location.openingHours[weekdayOf(key)] || closures.has(key)) };
     });
-  }, [isClient, catalog]);
+  }, [isClient, location, bookingWindowDays]);
 
   const activeDate = date ?? days.find((d) => !d.closed)?.key ?? null;
   const closedDays = useMemo(() => new Set(days.filter((d) => d.closed).map((d) => d.key)), [days]);

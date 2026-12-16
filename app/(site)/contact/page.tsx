@@ -21,7 +21,8 @@ const WEEK: { day: Weekday; label: string }[] = [
 ];
 
 export default async function ContactPage() {
-  const { openingHours } = await getCatalog();
+  const { locations } = await getCatalog();
+  const several = locations.length > 1;
   return (
     <LegalPage
       title="Contact us"
@@ -35,25 +36,33 @@ export default async function ContactPage() {
     >
       <h2>{businessName()}</h2>
       <ContactLines />
-      {site.mapsUrl && (
-        <p>
-          <a href={site.mapsUrl} target="_blank" rel="noopener noreferrer">
-            Get directions on Google Maps
-          </a>
-        </p>
+      {locations.map(
+        (l) =>
+          l.contact.mapsUrl && (
+            <p key={l.id}>
+              <a href={l.contact.mapsUrl} target="_blank" rel="noopener noreferrer">
+                Get directions{several && ` to ${l.name}`} on Google Maps
+              </a>
+            </p>
+          ),
       )}
 
       <h2>Opening hours</h2>
-      <ul>
-        {WEEK.map(({ day, label }) => {
-          const h = openingHours[day];
-          return (
-            <li key={day}>
-              {label}: {h ? `${formatTime(h.opens)} – ${formatTime(h.closes)}` : "Closed"}
-            </li>
-          );
-        })}
-      </ul>
+      {locations.map((l) => (
+        <div key={l.id}>
+          {several && <p className="font-medium">{l.name}</p>}
+          <ul>
+            {WEEK.map(({ day, label }) => {
+              const h = l.openingHours[day];
+              return (
+                <li key={day}>
+                  {label}: {h ? `${formatTime(h.opens)} – ${formatTime(h.closes)}` : "Closed"}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
 
       <h2>Book online</h2>
       <p>

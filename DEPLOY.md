@@ -32,6 +32,16 @@ Always deploy the demo first, look at it, then the clients one by one.
 **The first deploy after the multi-salon change** still uses the server's older script, so run it
 without a name: `bash ~/daybook/deploy/deploy.sh`. From then on, use the commands above.
 
+**The several-studios release** changes how bills and the cash drawer are stored, so the version
+before it can't bill once the database is updated. For the demo, run `npm run db:migrate` on your
+laptop and deploy **straight after**; for clients the deploy does both. Don't `rollback` past it.
+To show two studios on the demo, also reload its sample data from your laptop (this wipes the demo's
+services, artists, bookings and content; logins stay):
+
+```bash
+npm run db:seed -- --yes && npm run db:demo
+```
+
 ## The demo
 
 Target: **https://daybook.cembers.in** on the existing VPS (Nginx + PM2, next to the other apps),

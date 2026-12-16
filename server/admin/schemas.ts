@@ -39,7 +39,7 @@ export const staffUpdateSchema = z.object({
 });
 export const skillsSchema = z.object({ serviceIds: z.array(z.uuid()).max(200) });
 export const shiftsSchema = z.object({
-  shifts: z.array(z.object({ weekday: z.number().int().min(0).max(6), start: time, end: time })).max(21),
+  shifts: z.array(z.object({ weekday: z.number().int().min(0).max(6), start: time, end: time, locationId: z.uuid("Choose a studio") })).max(21),
   force: z.boolean().default(false),
 });
 export const leaveSchema = z.object({
@@ -72,6 +72,11 @@ export const serviceSchema = z.object({
   active: z.boolean(),
   staffIds: z.array(z.uuid()).max(100),
   imagePath: imageRef("services"),
+  locationPrices: z
+    .array(z.object({ locationId: z.uuid(), price: rupeesSchema }))
+    .max(50)
+    .refine((list) => new Set(list.map((p) => p.locationId)).size === list.length, "Give each studio one price")
+    .default([]),
 });
 export const categorySchema = z.object({ name: text(40).min(2, "Enter a name") });
 export const categoryUpdateSchema = z.object({
@@ -92,13 +97,15 @@ export const settingsSchema = z.object({
   showCustomerPhoneToStaff: z.boolean(),
 });
 export const hoursSchema = z.object({
+  locationId: z.uuid("Choose a studio"),
   hours: z
     .array(z.object({ weekday: z.number().int().min(0).max(6), open: z.boolean(), opensAt: time, closesAt: time }))
     .length(7)
     .refine((days) => new Set(days.map((d) => d.weekday)).size === 7, "Give each weekday once"),
 });
 
-export const closureSchema = z.object({ date: dateKey, reason: optionalText(120), force: z.boolean().default(false) });
+/** `locationId` null closes every studio. */
+export const closureSchema = z.object({ locationId: z.uuid().nullable(), date: dateKey, reason: optionalText(120), force: z.boolean().default(false) });
 
 const portfolioImage = z.object({ path: uploadPath("portfolio"), width: z.number().int().positive(), height: z.number().int().positive() });
 export const portfolioSchema = z.object({
@@ -140,12 +147,14 @@ export const teamCreateSchema = z.object({
   role: z.enum(STAFF_ROLES),
   password,
   staffId: z.uuid().nullish(),
+  locationId: z.uuid().nullish(),
 });
 export const teamUpdateSchema = z.object({
   name: text(60).min(2).optional(),
   role: z.enum(STAFF_ROLES).optional(),
   active: z.boolean().optional(),
   staffId: z.uuid().nullable().optional(),
+  locationId: z.uuid().nullable().optional(),
 });
 export const passwordSchema = z.object({ password });
 
@@ -176,15 +185,42 @@ export const checkoutSchema = z.object({
 
 export const voidBillSchema = z.object({ reason: text(200).min(3, "Say why the bill is void") });
 
-export const billingSettingsSchema = z.object({
-  gstMode: z.enum(GST_MODES),
-  gstin: z
+const gstin = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .nullish()
+  .transform((v) => v || null)
+  .refine((v) => v === null || GSTIN_PATTERN.test(v), "That doesn't look like a GSTIN (15 characters, e.g. 07AAACB1234C1Z5)");
+
+/** A studio (owner). Blank details fall back to the salon's (lib/locations.ts, getStudioBilling). */
+export const locationSchema = z.object({
+  name: text(60).min(2, "Enter the area, e.g. Safdarjung"),
+  address: optionalText(300),
+  phone: optionalText(30),
+  whatsapp: z
+    .string()
+    .nullish()
+    .transform((v) => v?.replace(/[\s()+-]/g, "") || null)
+    .refine((v) => v === null || /^[0-9]{10,15}$/.test(v), "Enter the number with country code, e.g. 919876543210")
+    .transform((v) => (v?.length === 10 ? `91${v}` : v)),
+  mapsUrl: optionalText(500).refine((v) => v === null || /^https:\/\/\S+$/.test(v), "Paste the full Google Maps link, starting with https://"),
+  gstin,
+  billingAddress: optionalText(300),
+  invoicePrefix: z
     .string()
     .trim()
     .toUpperCase()
     .nullish()
     .transform((v) => v || null)
-    .refine((v) => v === null || GSTIN_PATTERN.test(v), "That doesn't look like a GSTIN (15 characters, e.g. 07AAACB1234C1Z5)"),
+    .refine((v) => v === null || /^[A-Z0-9]{1,5}$/.test(v), "1–5 letters or digits"),
+  cashFloat: z.union([z.literal(""), z.null(), rupeesSchema.refine((p) => p <= 10_000_000, "That's more than ₹1,00,000")]).transform((v) => (v === "" ? null : v)),
+});
+export const locationActiveSchema = z.object({ active: z.boolean() });
+
+export const billingSettingsSchema = z.object({
+  gstMode: z.enum(GST_MODES),
+  gstin,
   legalName: optionalText(120),
   billingAddress: optionalText(300),
   pricesIncludeGst: z.boolean(),
@@ -203,6 +239,7 @@ export const drawerSettingsSchema = z.object({
 });
 
 export const closeDaySchema = z.object({
+  locationId: z.uuid("Choose a studio"),
   date: dateKey,
   counted: rupeesSchema,
   note: optionalText(500),

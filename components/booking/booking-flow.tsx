@@ -8,19 +8,30 @@ import { Alert } from "@/components/ui/alert";
 import { indianMobileSchema } from "@/lib/phone";
 import { openCheckout } from "@/lib/razorpay-checkout";
 import { site } from "@/lib/site";
+import { menuAt } from "@/lib/studio-menu";
 import type { Catalog } from "@/server/catalog";
-import { ApiError, createHold, startPayment, verifyPayment, type HoldDto, type SlotDto } from "./api";
+import { ApiError, createHold, fetchAvailability, startPayment, verifyPayment, type HoldDto, type SlotDto } from "./api";
 import { Confirmation, type Outcome } from "./confirmation";
 import { BookingProgress } from "./progress";
 import { ArtistStep } from "./step-artist";
 import { DetailsStep, type DetailErrors, type Details } from "./step-details";
 import { PayStep, type PayError } from "./step-pay";
 import { ServicesStep } from "./step-services";
+import { StudioStep } from "./step-studio";
 import { TimeStep } from "./step-time";
 import { SummaryBar, SummaryCard } from "./summary";
 
-const HEADING_IDS = ["step-services", "step-artist", "step-time", "step-details", "step-pay"];
-const CONTINUE_LABELS = ["Choose artist", "Choose time", "Your details", "Review & pay", null] as const;
+/** In order. `next` labels the button that leads to the step. "studio" only shows for a salon with several. */
+const ALL_STEPS = [
+  { key: "studio", label: "Studio", next: null },
+  { key: "services", label: "Services", next: "Choose services" },
+  { key: "artist", label: "Artist", next: "Choose artist" },
+  { key: "time", label: "Time", next: "Choose time" },
+  { key: "details", label: "Details", next: "Your details" },
+  { key: "pay", label: "Pay", next: "Review & pay" },
+] as const;
+type StepKey = (typeof ALL_STEPS)[number]["key"];
+
 const EMPTY_DETAILS: Details = { name: "", phone: "", email: "", notes: "" };
 
 const detailsSchema = z.object({
@@ -41,12 +52,21 @@ function validateDetails(details: Details): DetailErrors {
   return errors;
 }
 
-/** Reads ?service=slug[,slug]&staff=slug so landing-page links can preselect choices. */
+/**
+ * Reads ?studio=slug&service=slug[,slug]&staff=slug, so links from the site and each studio's own
+ * booking link can preselect choices. An artist who works at one studio picks the studio too.
+ */
 function initialSelection(params: URLSearchParams, catalog: Catalog) {
+  const { locations } = catalog;
+  const staff = catalog.staff.find((s) => s.slug === params.get("staff"));
+  const places = locations.filter((l) => staff?.locationIds.includes(l.id));
+  const location =
+    locations.length === 1 ? locations[0] : (locations.find((l) => l.slug === params.get("studio")) ?? (places.length === 1 ? places[0] : null));
   const slugs = (params.get("service") ?? "").split(",").filter(Boolean);
-  const serviceIds = slugs.flatMap((slug) => catalog.services.find((s) => s.slug === slug)?.id ?? []);
-  const staffId = catalog.staff.find((s) => s.slug === params.get("staff"))?.id ?? null;
-  return { serviceIds, staffId };
+  const services = location ? menuAt(catalog, location.id).services : catalog.services;
+  const serviceIds = slugs.flatMap((slug) => services.find((s) => s.slug === slug)?.id ?? []);
+  const step: StepKey = !location ? "studio" : serviceIds.length > 0 ? "artist" : "services";
+  return { locationId: location?.id ?? null, serviceIds, staffId: staff?.id ?? null, step };
 }
 
 export function BookingFlow({ catalog }: { catalog: Catalog }) {
@@ -54,8 +74,13 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   const reduce = useReducedMotion();
   const [initial] = useState(() => initialSelection(params, catalog));
 
-  const [step, setStep] = useState(initial.serviceIds.length > 0 ? 1 : 0);
+  const several = catalog.locations.length > 1;
+  const steps = useMemo(() => (several ? ALL_STEPS : ALL_STEPS.filter((s) => s.key !== "studio")), [several]);
+
+  const [step, setStep] = useState<StepKey>(initial.step);
   const [direction, setDirection] = useState(1);
+  const [locationId, setLocationId] = useState<string | null>(initial.locationId);
+  const [servicesNotice, setServicesNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>(initial.serviceIds);
   const [staffChoice, setStaffChoice] = useState<string | null>(initial.staffId);
   const [date, setDate] = useState<string | null>(null);
@@ -70,17 +95,20 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
   const [payError, setPayError] = useState<PayError | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
+  const location = catalog.locations.find((l) => l.id === locationId) ?? null;
+  // What this studio offers, at its prices. Nothing until one is picked.
+  const menu = useMemo(() => (locationId ? menuAt(catalog, locationId) : { categories: [], services: [], staff: [] }), [catalog, locationId]);
   const chosen = useMemo(
-    () => selected.flatMap((id) => catalog.services.find((s) => s.id === id) ?? []),
-    [selected, catalog.services],
+    () => selected.flatMap((id) => menu.services.find((s) => s.id === id) ?? []),
+    [selected, menu.services],
   );
   const qualified = useMemo(
-    () => catalog.staff.filter((s) => selected.every((id) => s.serviceIds.includes(id))),
-    [selected, catalog.staff],
+    () => menu.staff.filter((s) => selected.every((id) => s.serviceIds.includes(id))),
+    [selected, menu.staff],
   );
   // A chosen artist who can't do the new service mix falls back to "Any available".
   const staffId = staffChoice && qualified.some((s) => s.id === staffChoice) ? staffChoice : null;
-  const artistName = catalog.staff.find((s) => s.id === staffId)?.name ?? null;
+  const artistName = menu.staff.find((s) => s.id === staffId)?.name ?? null;
 
   // Move focus to the new step's heading (screen readers) and scroll to the top on step change.
   const firstRender = useRef(true);
@@ -90,13 +118,15 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
       return;
     }
     window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
-    const id = outcome ? "confirmation-title" : HEADING_IDS[step];
+    const id = outcome ? "confirmation-title" : `step-${step}`;
     const timer = setTimeout(() => document.getElementById(id)?.focus({ preventScroll: true }), 250);
     return () => clearTimeout(timer);
   }, [step, outcome, reduce]);
 
-  function go(next: number) {
-    setDirection(next > step ? 1 : -1);
+  const stepIndex = steps.findIndex((s) => s.key === step);
+
+  function go(next: StepKey) {
+    setDirection(steps.findIndex((s) => s.key === next) > stepIndex ? 1 : -1);
     setStep(next);
   }
 
@@ -107,7 +137,22 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     setPayError(null);
   }
 
+  /** Keeps the services the new studio also offers, and says which ones it doesn't. */
+  function chooseStudio(id: string) {
+    if (id === locationId) return;
+    const offered = new Set(menuAt(catalog, id).services.map((s) => s.id));
+    const dropped = catalog.services.filter((s) => selected.includes(s.id) && !offered.has(s.id)).map((s) => s.name);
+    const name = catalog.locations.find((l) => l.id === id)?.name;
+    setServicesNotice(dropped.length > 0 ? `${name} doesn't offer ${dropped.join(", ")}, so we took ${dropped.length > 1 ? "them" : "it"} off your booking.` : null);
+    setSelected(selected.filter((s) => offered.has(s)));
+    setLocationId(id);
+    setDate(null);
+    setTimeNotice(null);
+    clearFrom("slot");
+  }
+
   function toggleService(id: string) {
+    setServicesNotice(null);
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
     clearFrom("slot");
   }
@@ -116,11 +161,12 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     const found = validateDetails(details);
     setErrors(found);
     setFormError(null);
-    if (Object.keys(found).length > 0 || !date || !slot) return;
+    if (Object.keys(found).length > 0 || !locationId || !date || !slot) return;
 
     setBusy(true);
     try {
       const created = await createHold({
+        locationId,
         serviceIds: selected,
         staffId,
         date,
@@ -130,13 +176,13 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
       });
       setHold(created);
       setPayError(null);
-      go(4);
+      go("pay");
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         setTimeNotice(error.message);
         setSlot(null);
         setRefreshKey((k) => k + 1);
-        go(2);
+        go("time");
       } else if (error instanceof ApiError && error.field?.startsWith("customer.")) {
         const key = error.field.slice("customer.".length) as keyof Details;
         setErrors({ [key]: error.message });
@@ -203,7 +249,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     setTimeNotice(null);
     clearFrom("slot");
     setRefreshKey((k) => k + 1);
-    go(2);
+    go("time");
   }
 
   function reset() {
@@ -216,19 +262,30 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     setOutcome(null);
     setPayError(null);
     setTimeNotice(null);
-    go(0);
+    setServicesNotice(null);
+    go(steps[0].key);
   }
 
-  const canContinue = [chosen.length > 0, qualified.length > 0, slot !== null, true, false][step];
-  const onContinue = () => (step === 3 ? placeHold() : canContinue && go(step + 1));
+  const ready: Record<StepKey, boolean> = {
+    studio: location !== null,
+    services: chosen.length > 0,
+    artist: qualified.length > 0,
+    time: slot !== null,
+    details: true,
+    pay: false,
+  };
+  const canContinue = ready[step];
+  const next = steps.at(stepIndex + 1);
+  const onContinue = () => (step === "details" ? placeHold() : canContinue && next && go(next.key));
   const summary = {
+    studio: several ? (location?.name ?? null) : undefined,
     services: chosen,
     artistName,
     date: slot ? date : null,
     slotMinutes: slot?.minutes ?? null,
-    continueLabel: outcome ? null : CONTINUE_LABELS[step],
+    continueLabel: next?.next ?? null,
     canContinue,
-    busy: busy && step === 3,
+    busy: busy && step === "details",
     onContinue,
   };
 
@@ -238,24 +295,25 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
     exit: (dir: number) => (reduce ? { opacity: 0 } : { opacity: 0, x: -12 * dir, transition: { duration: 0.14 } }),
   };
 
-  if (outcome && hold) {
+  if (outcome && hold && location) {
     return (
       <div className="container-page pt-8 pb-16">
-        <Confirmation outcome={outcome} hold={hold} onBookAnother={reset} />
+        <Confirmation outcome={outcome} hold={hold} location={location} several={several} onBookAnother={reset} />
       </div>
     );
   }
 
   return (
     <div className="container-page pt-6 pb-36 lg:pb-16">
-      <BookingProgress step={step} onJump={go} />
+      <BookingProgress labels={steps.map((s) => s.label)} step={stepIndex} onJump={(i) => go(steps[i].key)} />
 
       <div className="mt-8 lg:grid lg:grid-cols-12 lg:gap-10">
         <div className="min-w-0 lg:col-span-7">
           <AnimatePresence mode="wait" custom={direction} initial={false}>
             <motion.div key={step} custom={direction} variants={variants} initial="enter" animate="center" exit="exit">
-              {step === 0 && <ServicesStep catalog={catalog} selected={selected} onToggle={toggleService} />}
-              {step === 1 && (
+              {step === "studio" && <StudioStep locations={catalog.locations} locationId={locationId} onSelect={chooseStudio} />}
+              {step === "services" && <ServicesStep menu={menu} notice={servicesNotice} selected={selected} onToggle={toggleService} />}
+              {step === "artist" && (
                 <ArtistStep
                   qualified={qualified}
                   staffId={staffId}
@@ -265,9 +323,11 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
                   }}
                 />
               )}
-              {step === 2 && (
+              {step === "time" && location && (
                 <TimeStep
-                  catalog={catalog}
+                  location={location}
+                  bookingWindowDays={catalog.bookingWindowDays}
+                  fetcher={(params, signal) => fetchAvailability({ ...params, locationId: location.id }, signal)}
                   serviceIds={selected}
                   staffId={staffId}
                   date={date}
@@ -286,7 +346,7 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
                   }}
                 />
               )}
-              {step === 3 && (
+              {step === "details" && (
                 <>
                   <DetailsStep
                     details={details}
@@ -308,9 +368,10 @@ export function BookingFlow({ catalog }: { catalog: Catalog }) {
                   )}
                 </>
               )}
-              {step === 4 && hold && (
+              {step === "pay" && hold && (
                 <PayStep
                   hold={hold}
+                  studio={several ? location?.name : undefined}
                   cancelWindowHours={catalog.cancelWindowHours}
                   busy={busy}
                   error={payError}

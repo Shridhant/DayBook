@@ -16,6 +16,8 @@ export type AdminUser = {
   email: string;
   role: StaffRole;
   staffId: string | null;
+  /** Set for a front desk login kept to one studio: they see and change only that studio's bookings and money. */
+  locationId: string | null;
 };
 
 /** Roles allowed into the admin panel. Technicians ("staff") use the staff portal at /staff. */
@@ -29,6 +31,7 @@ function toAdminUser(user: Record<string, unknown> | undefined | null): AdminUse
     email: String(user.email),
     role: user.role as StaffRole,
     staffId: (user.staffId as string | null | undefined) ?? null,
+    locationId: user.role === "receptionist" ? ((user.locationId as string | null | undefined) ?? null) : null,
   };
 }
 

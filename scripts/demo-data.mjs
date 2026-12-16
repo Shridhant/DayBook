@@ -110,13 +110,14 @@ function financialYear(key) {
  * discount or a tip, paid by UPI mostly, then cash, then card (now and then split). Oldest first,
  * so numbers run in order.
  */
-function makeBills(rows, rules, closedBy) {
+function makeBills(rows, rulesOf, closedBy) {
   const out = { bills: [], items: [], payments: [] };
   const paidOnline = new Map(rows.payments.map((p) => [p.booking_id, p.amount_paise - p.refunded_paise]));
   const done = rows.bookings.filter((b) => b.status === "completed").sort((a, b) => a.ends_at - b.ends_at);
   for (const booking of done) {
     const closedAt = new Date(booking.ends_at.getTime() + (5 + Math.floor(random() * 15)) * 60_000);
     if (closedAt > now) continue;
+    const rules = rulesOf(booking.location_id);
     const lines = rows.items.filter((i) => i.booking_id === booking.id).sort((a, b) => a.position - b.position);
     const prices = lines.map((l) => l.price_snapshot_paise);
     const subtotal = prices.reduce((s, p) => s + p, 0);
@@ -138,6 +139,7 @@ function makeBills(rows, rules, closedBy) {
     out.bills.push({
       id,
       booking_id: booking.id,
+      location_id: booking.location_id,
       customer_id: booking.customer_id,
       number: "",
       fy: financialYear(key),
@@ -199,9 +201,16 @@ try {
   if (staff.length === 0) throw new Error("No artists found. Run `npm run db:seed` first.");
   const services = await sql`select id, name, price_paise, duration_min, booking_amount_override_paise from services where active`;
   const skills = await sql`select staff_id, service_id from staff_services`;
-  const shifts = await sql`select staff_id, weekday, starts_at::text, ends_at::text from staff_shifts`;
-  const hours = await sql`select weekday from opening_hours`;
-  const openDays = new Set(hours.map((h) => h.weekday));
+  const shifts = await sql`select staff_id, location_id, weekday, starts_at::text, ends_at::text from staff_shifts`;
+  const hours = await sql`select location_id, weekday from opening_hours`;
+  const openDays = new Set(hours.map((h) => `${h.location_id} ${h.weekday}`));
+  const studios = await sql`select id, gstin, billing_address, address, invoice_prefix from locations where active`;
+  const studioPrices = await sql`select service_id, location_id, price_paise from service_location_prices`;
+  /** A service at what this studio charges for it. */
+  const pricedAt = (service, locationId) => ({
+    ...service,
+    price_paise: studioPrices.find((p) => p.service_id === service.id && p.location_id === locationId)?.price_paise ?? service.price_paise,
+  });
   const serviceById = new Map(services.map((s) => [s.id, s]));
   const skillsOf = (staffId) => skills.filter((k) => k.staff_id === staffId).map((k) => serviceById.get(k.service_id)).filter(Boolean);
   const french = services.find((s) => /french|chrome/i.test(s.name));
@@ -214,6 +223,17 @@ try {
       update settings set gstin = '07AABCD1234E1Z5'
       returning gst_mode, gstin, legal_name, billing_address, prices_include_gst, sac_code, invoice_prefix`;
     console.log("  Set a sample GSTIN (07AABCD1234E1Z5) so demo visits can be billed.");
+  }
+
+  /** The billing rules with this studio's own details over the salon's (as server/billing.ts does). */
+  function billingAt(locationId) {
+    const studio = studios.find((s) => s.id === locationId);
+    return {
+      ...billing,
+      gstin: studio?.gstin ?? billing.gstin,
+      billing_address: studio?.billing_address ?? billing.billing_address ?? studio?.address ?? null,
+      invoice_prefix: studio?.invoice_prefix ?? billing.invoice_prefix,
+    };
   }
 
   /** Same rule as lib/pricing.ts: largest override, else the settings rule, capped at the total. */
@@ -307,7 +327,11 @@ try {
       where status in ('pending', 'confirmed', 'completed')
       union all
       select staff_id, starts_at, ends_at from staff_leave where status = 'approved'`;
-    const closed = new Set((await tx`select date::text from salon_closures`).map((r) => r.date));
+    const closures = await tx`select date::text, location_id from salon_closures`;
+    const isOpen = (locationId, day) =>
+      studios.some((s) => s.id === locationId) &&
+      openDays.has(`${locationId} ${weekday(day)}`) &&
+      !closures.some((c) => c.date === day && (c.location_id === null || c.location_id === locationId));
     const isFree = (staffId, start, end) => !busy.some((x) => x.staff_id === staffId && x.starts_at < end && x.ends_at > start);
 
     let created = 0;
@@ -316,7 +340,6 @@ try {
     for (let offset = -DAYS_BACK; offset <= DAYS_AHEAD; offset++) {
       const day = addDays(todayIst, offset);
       const wd = weekday(day);
-      if (!openDays.has(wd) || closed.has(day)) continue;
       // The past grows steadily towards today (the salon is doing well); the future thins out
       // (people book a few days ahead). Weekends are busier, Tuesdays quieter.
       const weekend = wd === 0 || wd === 6;
@@ -328,7 +351,7 @@ try {
       for (const artist of staff) {
         const can = skillsOf(artist.id);
         if (can.length === 0) continue;
-        for (const shift of shifts.filter((s) => s.staff_id === artist.id && s.weekday === wd)) {
+        for (const shift of shifts.filter((s) => s.staff_id === artist.id && s.weekday === wd && isOpen(s.location_id, day))) {
           let cursor = toMinutes(shift.starts_at) + (chance(0.5) ? 0 : 30);
           const end = toMinutes(shift.ends_at);
           while (cursor < end) {
@@ -342,6 +365,7 @@ try {
             const main = pick(can);
             const items = [main];
             if (french && main.id !== french.id && /gel|extension/i.test(main.name) && can.includes(french) && chance(0.3)) items.push(french);
+            for (const [i, item] of items.entries()) items[i] = pricedAt(item, shift.location_id);
             const minutes = items.reduce((s, i) => s + i.duration_min, 0);
             if (cursor + minutes > end) break;
 
@@ -375,6 +399,7 @@ try {
               customer_id: customer.id,
               customer_email: source === "online" ? customer.email : null,
               staff_id: artist.id,
+              location_id: shift.location_id,
               starts_at: startsAt,
               ends_at: endsAt,
               status,
@@ -442,21 +467,22 @@ try {
       for (let i = 0; i < list.length; i += 500) await tx`insert into ${tx(table)} ${tx(list.slice(i, i + 500))}`;
     }
 
-    const bills = makeBills(rows, billing, admin?.id ?? null);
-    // Number demo bills from 1 in a financial year that has no other bills, else after the last one.
-    const byFy = Map.groupBy(bills.bills, (b) => b.fy);
-    for (const [fy, list] of byFy) {
+    const bills = makeBills(rows, billingAt, admin?.id ?? null);
+    // Each studio numbers its own: from 1 in a financial year that has no other bills, else after the last one.
+    const series = Map.groupBy(bills.bills, (b) => `${b.location_id} ${b.fy}`);
+    for (const list of series.values()) {
+      const { location_id: locationId, fy } = list[0];
       const [{ others }] = await tx`
         select count(*)::int as others from bills bl join customers c on c.id = bl.customer_id
-        where bl.fy = ${fy} and c.phone not like ${`${PHONE_PREFIX}%`}`;
-      const [counter] = await tx`select last_number from invoice_counters where fy = ${fy}`;
+        where bl.location_id = ${locationId} and bl.fy = ${fy} and c.phone not like ${`${PHONE_PREFIX}%`}`;
+      const [counter] = await tx`select last_number from invoice_counters where location_id = ${locationId} and fy = ${fy}`;
       let seq = others > 0 ? (counter?.last_number ?? 0) : 0;
       for (const bill of list) {
         seq += 1;
         bill.seq = seq;
-        bill.number = billNumber(billing.invoice_prefix, fy, seq);
+        bill.number = billNumber(billingAt(locationId).invoice_prefix, fy, seq);
       }
-      await tx`insert into invoice_counters (fy, last_number) values (${fy}, ${seq}) on conflict (fy) do update set last_number = ${seq}`;
+      await tx`insert into invoice_counters (location_id, fy, last_number) values (${locationId}, ${fy}, ${seq}) on conflict (location_id, fy) do update set last_number = ${seq}`;
     }
     for (const [table, list] of [["bills", bills.bills], ["bill_items", bills.items], ["bill_payments", bills.payments]]) {
       for (let i = 0; i < list.length; i += 500) await tx`insert into ${tx(table)} ${tx(list.slice(i, i + 500))}`;

@@ -43,10 +43,11 @@ describe("months and filters", () => {
   });
 
   it("defaults bill filters to this month so far and drops unknown values", () => {
-    expect(parseBillFilters({}, "2026-12-14")).toEqual({ from: "2026-12-01", to: "2026-12-14", status: null, method: null, q: null });
-    expect(parseBillFilters({ from: "2026-12-10", to: "2026-12-01", status: "void", method: "bitcoin", q: "  riya " }, "2026-12-14")).toEqual({
+    expect(parseBillFilters({}, "2026-12-14")).toEqual({ from: "2026-12-01", to: "2026-12-14", locationId: null, status: null, method: null, q: null });
+    expect(parseBillFilters({ from: "2026-12-10", to: "2026-12-01", studio: "not-an-id", status: "void", method: "bitcoin", q: "  riya " }, "2026-12-14")).toEqual({
       from: "2026-12-01",
       to: "2026-12-10",
+      locationId: null,
       status: "void",
       method: null,
       q: "riya",

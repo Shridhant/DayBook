@@ -3,6 +3,7 @@ import { formatINR } from "@/lib/money";
 import { formatIndianMobile } from "@/lib/phone";
 import { site } from "@/lib/site";
 import { formatDate, formatInstantTime, toIst } from "@/lib/time";
+import type { BookingPlace } from "./locations";
 
 /**
  * Email content for booking events. Pure functions (unit-tested): every value that came from a
@@ -11,6 +12,8 @@ import { formatDate, formatInstantTime, toIst } from "@/lib/time";
 
 export type BookingSummary = {
   id: string;
+  /** The studio: where to go and what to call it. */
+  place: BookingPlace;
   code: string;
   source: "online" | "walk_in" | "phone";
   customerName: string;
@@ -60,9 +63,19 @@ ${action ? `<p style="margin:20px 0 0"><a href="${escapeHtml(action.url)}" style
   return { html, text };
 }
 
+/** The address under `bookingRows`, which already names the studio. */
+const addressRow = (b: BookingSummary): [string, string][] => (b.place.address ? [["Where", b.place.address]] : []);
+
+/** "Where" (and the studio's name, when the salon has several) for messages to customers. */
+function whereRows(b: BookingSummary): [string, string][] {
+  const where = [b.place.several && b.place.name, b.place.address].filter(Boolean).join(", ");
+  return where ? [["Where", where]] : [];
+}
+
 function bookingRows(b: BookingSummary): [string, string][] {
   return [
     ["Booking", b.code],
+    ...(b.place.several ? ([["Studio", b.place.name]] as [string, string][]) : []),
     ["When", when(b)],
     ["Artist", b.staffName],
     ["Services", b.items.map((i) => i.name).join(", ")],
@@ -104,13 +117,13 @@ export function ownerPaymentReviewEmail(b: BookingSummary, reason: string, salon
 export function customerConfirmationEmail(
   b: BookingSummary,
   salon: string,
-  extra: { address: string; cancelWindowHours: number; manageUrl: string },
+  extra: { cancelWindowHours: number; manageUrl: string },
 ): EmailContent {
   const { html, text } = layout(
     salon,
     `You're booked, ${b.customerName.split(" ")[0]}!`,
     `See you on ${when(b)}.`,
-    [...bookingRows(b), ...(extra.address ? ([["Where", extra.address]] as [string, string][]) : [])],
+    [...bookingRows(b), ...addressRow(b)],
     b.paidPaise > 0
       ? `Free cancellation or a new time up to ${extra.cancelWindowHours} hours before. After that, the amount paid online isn't refundable. The calendar invite is attached.`
       : `Please let us know at least ${extra.cancelWindowHours} hours before if you can't make it. The calendar invite is attached.`,
@@ -148,12 +161,12 @@ export function ownerRefundFailedEmail(b: BookingSummary, amountPaise: number, r
 }
 
 /** To the customer: their booking moved (they moved it, or the front desk did). */
-export function customerRescheduledEmail(b: BookingSummary, salon: string, extra: { address: string; manageUrl: string }): EmailContent {
+export function customerRescheduledEmail(b: BookingSummary, salon: string, extra: { manageUrl: string }): EmailContent {
   const { html, text } = layout(
     salon,
     "Your booking has a new time",
     `See you on ${when(b)}.`,
-    [...bookingRows(b), ...(extra.address ? ([["Where", extra.address]] as [string, string][]) : [])],
+    [...bookingRows(b), ...addressRow(b)],
     "The updated calendar invite is attached and replaces the old one.",
     { label: "Manage booking", url: extra.manageUrl },
   );
@@ -164,7 +177,7 @@ export function customerRescheduledEmail(b: BookingSummary, salon: string, extra
 export function customerReminderEmail(
   b: BookingSummary,
   salon: string,
-  extra: { address: string; mapsUrl: string; manageUrl: string; dayLabel: string; changeNote: string },
+  extra: { manageUrl: string; dayLabel: string; changeNote: string },
 ): EmailContent {
   const detail: [string, string][] = [
     ["Booking", b.code],
@@ -172,8 +185,8 @@ export function customerReminderEmail(
     ["Artist", b.staffName],
     ["Services", b.items.map((i) => i.name).join(", ")],
     ["Pay at the studio", formatINR(Math.max(0, b.totalPaise - b.paidPaise))],
-    ...(extra.address ? ([["Where", extra.address]] as [string, string][]) : []),
-    ...(extra.mapsUrl ? ([["Directions", extra.mapsUrl]] as [string, string][]) : []),
+    ...whereRows(b),
+    ...(b.place.mapsUrl ? ([["Directions", b.place.mapsUrl]] as [string, string][]) : []),
   ];
   const { html, text } = layout(
     salon,

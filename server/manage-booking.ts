@@ -6,6 +6,7 @@ import type { DateKey } from "@/lib/time";
 import { getAvailability, type AvailabilityResult } from "./availability-query";
 import type { BookingStatus } from "./availability";
 import { isPgError } from "./booking-insert";
+import { getBookingPlace, type BookingPlace } from "./locations";
 import { isValidManageKey } from "./manage-link";
 import { onBookingCancelled, onBookingRescheduled } from "./notifications";
 import { refundBooking, RefundError } from "./refunds";
@@ -33,6 +34,8 @@ export type ManagedBooking = {
   startsAt: string;
   endsAt: string;
   staff: { id: string; name: string };
+  /** Where it is. A customer can move the time online, not the studio. */
+  place: BookingPlace;
   items: { serviceId: string; name: string; pricePaise: number; durationMin: number }[];
   totalPaise: number;
   /** Paid online, net of refunds. */
@@ -49,14 +52,15 @@ export type ManagedBooking = {
 };
 
 type Row = {
+  location_id: string; place: BookingPlace;
   id: string; code: string; status: BookingStatus; starts_at: Date; ends_at: Date; staff_id: string; staff_name: string;
   total_paise: number; paid_paise: number; refunded_paise: number; reschedule_count: number; cancel_window_hours: number;
   items: ManagedBooking["items"] | null;
 };
 
 async function loadRow(code: string): Promise<Row | undefined> {
-  const [row] = await sql<Row[]>`
-    select b.id, b.code, b.status, b.starts_at, b.ends_at, b.staff_id, st.name as staff_name, b.total_paise, b.reschedule_count,
+  const [row] = await sql<Omit<Row, "place">[]>`
+    select b.id, b.location_id, b.code, b.status, b.starts_at, b.ends_at, b.staff_id, st.name as staff_name, b.total_paise, b.reschedule_count,
            (select cancel_window_hours from settings) as cancel_window_hours,
            coalesce((select sum(p.amount_paise - p.refunded_paise) from payments p where p.booking_id = b.id and p.status = 'captured'), 0)::int as paid_paise,
            coalesce((select sum(r.amount_paise) from refunds r where r.booking_id = b.id and r.status <> 'failed'), 0)::int as refunded_paise,
@@ -65,7 +69,7 @@ async function loadRow(code: string): Promise<Row | undefined> {
             from booking_items i where i.booking_id = b.id) as items
     from bookings b join staff st on st.id = b.staff_id
     where b.code = ${code} and b.source = 'online'`;
-  return row;
+  return row && { ...row, place: await getBookingPlace(sql, row.location_id) };
 }
 
 function toManaged(r: Row, now: Date): ManagedBooking {
@@ -77,6 +81,7 @@ function toManaged(r: Row, now: Date): ManagedBooking {
     startsAt: r.starts_at.toISOString(),
     endsAt: r.ends_at.toISOString(),
     staff: { id: r.staff_id, name: r.staff_name },
+    place: r.place,
     items: r.items ?? [],
     totalPaise: r.total_paise,
     paidPaise: r.paid_paise,
@@ -161,6 +166,7 @@ export async function rescheduleOptions(code: string, key: string, date: DateKey
   const booking = await requireBooking(code, key, new Date());
   if (!booking.actions.reschedule) throw new ManageError("not_allowed", "This booking can't be moved online any more. Please contact the studio.");
   return getAvailability({
+    locationId: booking.place.id,
     date,
     serviceIds: booking.items.map((i) => i.serviceId),
     staffId: anyArtist ? undefined : booking.staff.id,
@@ -178,6 +184,7 @@ export async function rescheduleByCustomer(
   if (!booking.actions.reschedule) throw new ManageError("not_allowed", "This booking can't be moved online any more. Please contact the studio.");
 
   const availability = await getAvailability({
+    locationId: booking.place.id,
     date: target.date,
     serviceIds: booking.items.map((i) => i.serviceId),
     staffId: target.anyArtist ? undefined : booking.staff.id,

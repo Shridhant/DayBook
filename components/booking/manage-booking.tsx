@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarClock, MessageCircle, X } from "lucide-react";
+import { CalendarClock, MessageCircle, Navigation, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -13,7 +13,7 @@ import { Eyebrow } from "@/components/ui/page-section";
 import { formatINR } from "@/lib/money";
 import { formatDate, formatDuration, formatInstantTime, formatTime, toIst } from "@/lib/time";
 import { whatsappLink } from "@/lib/site";
-import type { Catalog } from "@/server/catalog";
+import type { Catalog, CatalogLocation } from "@/server/catalog";
 import type { CancelResult, ManagedBooking } from "@/server/manage-booking";
 import { ApiError, cancelManagedBooking, fetchManageAvailability, rescheduleManagedBooking, type SlotDto } from "./api";
 import { TimeStep } from "./step-time";
@@ -64,7 +64,9 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const minutes = booking.items.reduce((s, i) => s + i.durationMin, 0);
   const dueAtStudio = Math.max(0, booking.totalPaise - booking.paidPaise);
-  const whatsapp = whatsappLink(`Hi! About my booking ${booking.code} on ${at(booking.startsAt)}.`);
+  const { place } = booking;
+  const location = catalog.locations.find((l) => l.id === place.id);
+  const whatsapp = whatsappLink(`Hi! About my booking ${booking.code} on ${at(booking.startsAt)}${place.several ? ` at ${place.name}` : ""}.`, place.whatsapp);
   const { actions } = booking;
 
   async function cancel() {
@@ -82,7 +84,8 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
       <Reschedule
         booking={booking}
         manageKey={manageKey}
-        catalog={catalog}
+        location={location}
+        bookingWindowDays={catalog.bookingWindowDays}
         onDone={(text) => {
           setMode("view");
           setNotice({ tone: "success", text });
@@ -111,6 +114,8 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
         </div>
         <dl className="mt-4 space-y-2 border-t border-line pt-4 text-[15px]">
           <Row label="When" value={`${at(booking.startsAt)} – ${formatInstantTime(new Date(booking.endsAt))}`} />
+          {place.several && <Row label="Studio" value={place.name} />}
+          {place.address && <Row label="Address" value={place.address} />}
           <Row label="Artist" value={booking.staff.name} />
           <Row label="Services" value={`${booking.items.map((i) => i.name).join(", ")} · ${formatDuration(minutes)}`} />
           <Row label="Total" value={formatINR(booking.totalPaise)} />
@@ -129,10 +134,17 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
         </p>
       )}
 
-      <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {actions.reschedule && (
           <Button variant="primary" size="pub-md" onClick={() => setMode("reschedule")}>
             <CalendarClock /> Change time
+          </Button>
+        )}
+        {booking.status === "confirmed" && place.mapsUrl && (
+          <Button asChild size="pub-md">
+            <a href={place.mapsUrl} target="_blank" rel="noopener noreferrer">
+              <Navigation /> Get directions
+            </a>
           </Button>
         )}
         {whatsapp && (
@@ -151,7 +163,7 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
 
       {(booking.status === "cancelled" || booking.status === "completed" || booking.status === "expired") && (
         <Button asChild variant="primary" size="pub-md" className="mt-6">
-          <Link href="/book">Book again</Link>
+          <Link href={place.several && location ? `/book?studio=${location.slug}` : "/book"}>Book again</Link>
         </Button>
       )}
 
@@ -178,13 +190,15 @@ export function ManageBooking({ booking, manageKey, catalog }: { booking: Manage
 function Reschedule({
   booking,
   manageKey,
-  catalog,
+  location,
+  bookingWindowDays,
   onDone,
   onBack,
 }: {
   booking: ManagedBooking;
   manageKey: string;
-  catalog: Catalog;
+  location: CatalogLocation | undefined;
+  bookingWindowDays: number;
   onDone: (message: string) => void;
   onBack: () => void;
 }) {
@@ -217,7 +231,8 @@ function Reschedule({
         ← Back to your booking
       </Button>
       <p className="mt-4 text-[15px] text-muted">
-        Currently {at(booking.startsAt)} with {booking.staff.name}. Same services and price.
+        Currently {at(booking.startsAt)} with {booking.staff.name}
+        {booking.place.several && ` at ${booking.place.name}`}. Same services and price.
       </p>
       <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Artist">
         <FilterChip selected={!anyArtist} onClick={() => { setAnyArtist(false); setSlot(null); }}>
@@ -230,7 +245,8 @@ function Reschedule({
 
       <div className="mt-6">
         <TimeStep
-          catalog={catalog}
+          location={location}
+          bookingWindowDays={bookingWindowDays}
           serviceIds={serviceIds}
           staffId={anyArtist ? null : booking.staff.id}
           date={date}

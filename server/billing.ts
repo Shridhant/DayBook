@@ -1,6 +1,6 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { TransactionSql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import {
   billNumber,
   computeBill,
@@ -20,6 +20,7 @@ import { formatINR, sumPaise } from "@/lib/money";
 import { istToday, toIst, type DateKey } from "@/lib/time";
 import type { StaffRole } from "@/lib/auth-schema";
 import { AdminError, notFound } from "./admin/http";
+import { getBookingPlace, type BookingPlace } from "./locations";
 
 /**
  * Billing at the counter (AGENTS.md §7 "Billing"): the front desk checks a visit out, which
@@ -69,6 +70,22 @@ function toSettings(s: SettingsRow): BillingSettings {
   };
 }
 
+/**
+ * The settings a studio bills with: the salon's, with the studio's own GSTIN, address and number
+ * prefix where it has them (AGENTS.md §7 "Locations"). Registered or not is salon-wide.
+ */
+export async function getStudioBilling(db: Sql | TransactionSql, locationId: string): Promise<BillingSettings> {
+  const [row] = await db<SettingsRow[]>`
+    select s.gst_mode, coalesce(l.gstin, s.gstin) as gstin, s.legal_name,
+           coalesce(l.billing_address, s.billing_address, l.address) as billing_address,
+           s.prices_include_gst, s.sac_code, coalesce(l.invoice_prefix, s.invoice_prefix) as invoice_prefix,
+           s.front_desk_max_discount_percent, to_char(s.billing_since, 'YYYY-MM-DD') as billing_since
+    from settings s cross join locations l where l.id = ${locationId}`;
+  if (!row) throw notFound("Studio");
+  return toSettings(row);
+}
+
+/** The salon's own settings, for the Settings page. Bills use `getStudioBilling`. */
 export async function getBillingSettings(): Promise<BillingSettings> {
   const [row] = await sql<SettingsRow[]>`select ${settingsColumns} from settings`;
   return toSettings(row);
@@ -79,6 +96,12 @@ export type BillingSettingsInput = Omit<BillingSettings, "billingSince">;
 /** Owner only. A GSTIN is required to bill as a registered (regular or composition) business. */
 export async function updateBillingSettings(input: BillingSettingsInput): Promise<BillingSettings> {
   if (input.gstMode !== "none" && !input.gstin) throw new AdminError(400, "invalid_request", "Enter your GSTIN, or choose “Not registered for GST”.", "gstin");
+  const [taken] = await sql<{ name: string }[]>`
+    select name from locations l where l.invoice_prefix is not null
+      and (l.invoice_prefix = ${input.invoicePrefix}
+           or exists (select 1 from bills bl where bl.location_id = l.id and bl.number like ${`${input.invoicePrefix}/%`}))
+    limit 1`;
+  if (taken) throw new AdminError(409, "prefix_taken", `${taken.name} already numbers its bills ${input.invoicePrefix}/…. Choose other letters.`, "invoicePrefix");
   const [row] = await sql<SettingsRow[]>`
     update settings set
       gst_mode = ${input.gstMode},
@@ -95,7 +118,7 @@ export async function updateBillingSettings(input: BillingSettingsInput): Promis
 
 /** What still blocks billing, in words for the checkout screen; null when bills can be made. */
 export function billingSetupProblem(s: BillingSettings): string | null {
-  if (s.gstMode !== "none" && !s.gstin) return "Add the salon's GSTIN in Settings → Billing and GST before making a GST bill.";
+  if (s.gstMode !== "none" && !s.gstin) return "Add the GSTIN in Settings → Billing and GST before making a GST bill.";
   return null;
 }
 
@@ -122,12 +145,12 @@ export type ClosedBill = { id: string; number: string; totalPaise: number; recei
 /**
  * Checks a visit out. Locks the booking so two people can't bill it at once (the unique index on
  * closed bills is the last line of defence), and numbers the bill inside the same transaction so
- * numbers have no gaps.
+ * numbers have no gaps. Each studio numbers its own.
  */
 export async function closeBill(input: CheckoutInput, now = new Date()): Promise<ClosedBill> {
   const bill = await sql.begin(async (tx) => {
-    const [booking] = await tx<{ id: string; status: BookingStatus; starts_at: Date; staff_id: string; customer_id: string }[]>`
-      select id, status, starts_at, staff_id, customer_id from bookings where id = ${input.bookingId} for update`;
+    const [booking] = await tx<{ id: string; status: BookingStatus; location_id: string; starts_at: Date; staff_id: string; customer_id: string }[]>`
+      select id, status, location_id, starts_at, staff_id, customer_id from bookings where id = ${input.bookingId} for update`;
     if (!booking) throw notFound("Booking");
     if (booking.status !== "confirmed" && booking.status !== "completed") {
       throw new AdminError(409, "not_allowed", "Only a confirmed or completed visit can be checked out.");
@@ -137,12 +160,11 @@ export async function closeBill(input: CheckoutInput, now = new Date()): Promise
     const [already] = await tx`select 1 from bills where booking_id = ${booking.id} and status = 'closed'`;
     if (already) throw new AdminError(409, "already_billed", "This visit has already been billed.");
 
-    const [settingsRow] = await tx<SettingsRow[]>`select ${settingsColumns} from settings`;
-    const settings = toSettings(settingsRow);
+    const settings = await getStudioBilling(tx, booking.location_id);
     const problem = billingSetupProblem(settings);
     if (problem) throw new AdminError(409, "billing_not_set_up", problem);
 
-    const lines = await resolveLines(tx, booking.id, booking.staff_id, input.items);
+    const lines = await resolveLines(tx, booking, input.items);
     const [{ paid }] = await tx<{ paid: number }[]>`
       select coalesce(sum(amount_paise - refunded_paise), 0)::int as paid from payments
       where booking_id = ${booking.id} and status = 'captured'`;
@@ -188,14 +210,15 @@ export async function closeBill(input: CheckoutInput, now = new Date()): Promise
 
     const fy = financialYear(istToday(now));
     const [{ last_number: seq }] = await tx<{ last_number: number }[]>`
-      insert into invoice_counters (fy, last_number) values (${fy}, 1)
-      on conflict (fy) do update set last_number = invoice_counters.last_number + 1
+      insert into invoice_counters (location_id, fy, last_number) values (${booking.location_id}, ${fy}, 1)
+      on conflict (location_id, fy) do update set last_number = invoice_counters.last_number + 1
       returning last_number`;
     const number = billNumber(settings.invoicePrefix, fy, seq);
 
     const [row] = await tx<{ id: string }[]>`
       insert into bills ${tx({
         booking_id: booking.id,
+        location_id: booking.location_id,
         customer_id: booking.customer_id,
         number,
         fy,
@@ -250,8 +273,12 @@ export async function closeBill(input: CheckoutInput, now = new Date()): Promise
 
 type Line = { serviceId: string | null; staffId: string; name: string; pricePaise: number };
 
-/** Booked services keep the price agreed at booking; services added at the counter use today's menu price. */
-async function resolveLines(tx: TransactionSql, bookingId: string, staffId: string, items: CheckoutItem[]): Promise<Line[]> {
+/** Booked services keep the price agreed at booking; services added at the counter use this studio's price today. */
+async function resolveLines(
+  tx: TransactionSql,
+  { id: bookingId, staff_id: staffId, location_id: locationId }: { id: string; staff_id: string; location_id: string },
+  items: CheckoutItem[],
+): Promise<Line[]> {
   if (items.length === 0) throw new AdminError(400, "invalid_request", "Add at least one service.", "items");
   const positions = items.flatMap((i) => (i.kind === "booked" ? [i.position] : []));
   if (new Set(positions).size !== positions.length) throw new AdminError(400, "invalid_request", "A booked service is listed twice.", "items");
@@ -261,7 +288,10 @@ async function resolveLines(tx: TransactionSql, bookingId: string, staffId: stri
     tx<{ position: number; service_id: string | null; name_snapshot: string; price_snapshot_paise: number }[]>`
       select position, service_id, name_snapshot, price_snapshot_paise from booking_items where booking_id = ${bookingId}`,
     serviceIds.length
-      ? tx<{ id: string; name: string; price_paise: number }[]>`select id, name, price_paise from services where id in ${tx(serviceIds)} and active`
+      ? tx<{ id: string; name: string; price_paise: number }[]>`
+          select s.id, s.name, coalesce(lp.price_paise, s.price_paise) as price_paise
+          from services s left join service_location_prices lp on lp.service_id = s.id and lp.location_id = ${locationId}
+          where s.id in ${tx(serviceIds)} and s.active`
       : Promise.resolve([]),
   ]);
 
@@ -320,6 +350,7 @@ export function receiptPath(billId: string): string {
 
 export type Receipt = {
   id: string;
+  place: BookingPlace;
   number: string;
   status: "closed" | "void";
   voidReason: string | null;
@@ -351,7 +382,7 @@ export type Receipt = {
 export async function getReceipt(billId: string): Promise<Receipt | null> {
   const [row] = await sql<
     {
-      id: string; number: string; status: "closed" | "void"; void_reason: string | null; closed_at: Date; gst_mode: GstMode; gstin: string | null;
+      id: string; location_id: string; number: string; status: "closed" | "void"; void_reason: string | null; closed_at: Date; gst_mode: GstMode; gstin: string | null;
       legal_name: string | null; billing_address: string | null; sac_code: string; prices_include_gst: boolean; gst_rate_percent: number;
       subtotal_paise: number; discount_paise: number; discount_reason: string | null; taxable_paise: number; cgst_paise: number; sgst_paise: number;
       round_off_paise: number; total_paise: number; tip_paise: number; tip_staff_name: string | null; booking_code: string;
@@ -371,6 +402,7 @@ export async function getReceipt(billId: string): Promise<Receipt | null> {
   if (!row) return null;
   return {
     id: row.id,
+    place: await getBookingPlace(sql, row.location_id),
     number: row.number,
     status: row.status,
     voidReason: row.void_reason,

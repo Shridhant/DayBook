@@ -22,6 +22,7 @@ import { addDays, formatDate, formatTime, istToday, type DateKey } from "@/lib/t
 import { cn } from "@/lib/utils";
 import type { SearchResults } from "@/server/admin/search";
 import { STATUS_LABEL, STATUS_TONE } from "./booking-ui";
+import { useAdminScope } from "./location-switcher";
 
 /**
  * ⌘K / Ctrl K (or "/" outside a text field): jump to a booking, a customer or an admin page from
@@ -156,6 +157,7 @@ function Palette({ pages, onClose }: { pages: PaletteNavItem[]; onClose: () => v
   const listId = useId();
   const optionId = (i: number) => `${listId}-o${i}`;
   const today = useMemo(() => istToday(), []);
+  const { several } = useAdminScope();
 
   const q = query.trim();
   const groups = useMemo<Group[]>(() => {
@@ -173,7 +175,7 @@ function Palette({ pages, onClose }: { pages: PaletteNavItem[]; onClose: () => v
               <span className="shrink-0 font-mono text-[11px] text-muted">{b.code}</span>
             </>
           ),
-          detail: [`${dayLabel(b.date, today)}, ${formatTime(b.startMin)}`, b.staffName, b.services].filter(Boolean).join(" · "),
+          detail: [`${dayLabel(b.date, today)}, ${formatTime(b.startMin)}`, b.staffName, several && b.locationName, b.services].filter(Boolean).join(" · "),
           aside: <Chip tone={STATUS_TONE[b.status]}>{STATUS_LABEL[b.status]}</Chip>,
         })),
       });
@@ -218,7 +220,7 @@ function Palette({ pages, onClose }: { pages: PaletteNavItem[]; onClose: () => v
       });
     }
     return out;
-  }, [results, pages, q, today]);
+  }, [results, pages, q, today, several]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const active = Math.min(activeIndex, Math.max(0, items.length - 1));

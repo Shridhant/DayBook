@@ -22,26 +22,29 @@ export const metadata: Metadata = {
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 
-/** schema.org NailSalon for Google. Only facts we actually have are included. */
-function jsonLd(catalog: Catalog) {
-  return {
+/** schema.org NailSalon for Google, one per studio. Only facts we actually have are included. */
+function jsonLd({ locations }: Catalog) {
+  const several = locations.length > 1;
+  return locations.map((l) => ({
     "@context": "https://schema.org",
     "@type": "NailSalon",
-    name: site.name,
-    ...(site.phone && { telephone: site.phone }),
-    ...(site.address && { address: site.address }),
+    name: several ? `${site.name}, ${l.name}` : site.name,
+    ...(l.contact.phone && { telephone: l.contact.phone }),
+    ...(l.contact.address && { address: l.contact.address }),
     ...(site.instagramUrl && { sameAs: [site.instagramUrl] }),
-    openingHoursSpecification: Object.entries(catalog.openingHours).map(([day, hours]) => ({
+    openingHoursSpecification: Object.entries(l.openingHours).map(([day, hours]) => ({
       "@type": "OpeningHoursSpecification",
       dayOfWeek: DAY_NAMES[Number(day)],
       opens: minutesToTime(hours.opens),
       closes: minutesToTime(hours.closes),
     })),
-    ...(site.googleRating !== null &&
+    // The rating is the salon's, so it can't be pinned on one of several studios.
+    ...(!several &&
+      site.googleRating !== null &&
       site.googleReviewCount !== null && {
         aggregateRating: { "@type": "AggregateRating", ratingValue: site.googleRating, reviewCount: site.googleReviewCount },
       }),
-  };
+  }));
 }
 
 export default async function HomePage() {
@@ -81,7 +84,7 @@ export default async function HomePage() {
       )}
       <TeamSection staff={catalog.team} />
       <TestimonialsSection testimonials={testimonials} reviewReels={reviewReels} />
-      <VisitSection openingHours={catalog.openingHours} />
+      <VisitSection locations={catalog.locations} />
       <CtaBand />
       <StickyCta />
     </main>

@@ -18,14 +18,14 @@ Instructions for AI coding agents (and humans) working in this repository. Read 
 
 ## 1. What this project is
 
-**Daybook** is the website and booking system for nail salons in Delhi NCR. Each client salon gets **its own copy running from this one codebase**: own web address (`<salon>.cembers.in`), database, photos, logins and Razorpay account (see §15). Within one copy there is exactly one salon.
+**Daybook** is the website and booking system for nail salons in Delhi NCR. Each client salon gets **its own copy running from this one codebase**: own web address (`<salon>.cembers.in`), database, photos, logins and Razorpay account (see §15). Within one copy there is exactly one salon, which may have **several studios** (§7 "Locations").
 
 It has three surfaces:
 
 | Surface | Who | Purpose |
 |---|---|---|
 | **Public site** (`/`) | Customers | Portfolio-led landing page: services and prices, gallery, Instagram reels, testimonials, team, location. Must look great and load fast on **phones first**, then laptops. |
-| **Booking flow** (`/book`) | Customers (no login) | Pick services → pick technician (optional, "Any available" by default) → date and slot → details → pay the booking amount through Razorpay → confirmation. |
+| **Booking flow** (`/book`) | Customers (no login) | Pick a studio (only if the salon has several) → services → pick technician (optional, "Any available" by default) → date and slot → details → pay the booking amount through Razorpay → confirmation. |
 | **Admin** (`/admin`) | Owner, receptionist | Day calendar per technician, bookings, walk-ins, staff/skills/shifts/leave, services and prices, booking-amount settings, portfolio, Instagram links, testimonials, closures. |
 | **Staff portal** (`/staff`, phase 2) | Technicians | Their own schedule, mark completed/no-show, request leave. |
 
@@ -152,15 +152,18 @@ Every file in `server/` and `lib/db.ts`, `lib/razorpay.ts`, `lib/auth.ts` must s
 ```
 settings          booking_amount_type (fixed|percent), booking_amount_value, cancel_window_hours,
                   slot_interval_min, booking_window_days, lead_time_min, hold_minutes
+locations         id, name, slug, address?, phone?, whatsapp?, maps_url?, gstin?, billing_address?,
+                  invoice_prefix?, cash_float_paise?, active, sort_order  (blank = the salon's own)
+service_location_prices  service_id, location_id, price_paise  (no row = the menu price)
 services          id, name, category, description, price_paise, duration_min,
                   booking_amount_override_paise?, active, sort_order
 staff             id, name, photo_path, bio, specialties, active (bookable), show_on_website, sort_order
 staff_services    staff_id, service_id, price_override_paise? (NULL in phase 1; for seniority pricing later)
-staff_shifts      staff_id, weekday (0=Sun), start_time, end_time
+staff_shifts      staff_id, location_id, weekday (0=Sun), start_time, end_time
 staff_leave       staff_id, start_at, end_at, reason, status (requested|approved|rejected)
-salon_closures    date, reason
+salon_closures    date, location_id? (NULL = every studio), reason
 customers         id, name, phone (unique, normalised 10-digit Indian), email?
-bookings          id, code (short human ref), customer_id, staff_id, start_at, end_at,
+bookings          id, code (short human ref), customer_id, staff_id, location_id, start_at, end_at,
                   status, source (online|walk_in|phone), total_paise, amount_due_now_paise,
                   hold_expires_at?, notes, cancelled_at?, cancel_reason?
 booking_items     booking_id, service_id, name_snapshot, price_snapshot_paise, duration_snapshot_min
@@ -184,6 +187,18 @@ users / sessions  managed by Better Auth; app role on user: owner | receptionist
 ### Time
 - Store instants as `timestamptz` (UTC). The salon operates in **`Asia/Kolkata` (IST)**. All business logic (opening hours, "today", slot generation, shifts) is done in IST via helpers in `lib/time.ts`.
 - The VPS clock and the user's browser may not be in IST. Never rely on the process's local timezone.
+
+### Locations (several studios of one salon)
+*(Decided by the owner, 2026-12-16.)* Code and database say `location`; the UI says **studio** (URL parameter `studio`). Studios owned by someone else (a franchise) are a separate salon (§15).
+- **Shared by the salon:** website, menu, customers, reviews, team logins, Razorpay account, booking and billing rules. **Per studio:** address and contact, opening hours, closed days, artists' shifts, bookings, cash drawer, bill numbers, and optionally a GSTIN, a billing address and its own price for a service.
+- **A salon with one studio must look exactly as if this didn't exist**: no names, filters or extra steps (Settings → Studios, where a second is added, is the only trace). In public pages and emails "several" counts *open* studios (`catalog.locations`, `BookingPlace.several`); in the admin it counts all of them (`AdminScope.several`).
+- **Blank details fall back** (`lib/locations.ts`, `server/billing.ts`): phone and WhatsApp to `site.ts`; address and map to `site.ts` only while it's the one open studio; GSTIN, billing address, bill prefix and cash float to `settings`. Each studio needs its own bill prefix, because it numbers its own bills.
+- **A new studio starts closed** (`active = false`): the owner sets hours and shifts, then opens it. Closing one hides it from customers and keeps its history.
+- **Prices:** `priceAt` / `lowestPrice` in `lib/prices.ts`. Before a studio is picked, show the lowest with "from"; the server prices every booking at its studio.
+- **Artists** work wherever their shifts say; one person can't be booked at two studios at once (the database constraint is per artist). Moving a booking keeps its studio. Leave and tips owed are per artist, across studios.
+- **Every write names its `locationId`.** `default_location_id()` is only for seed data and one-studio salons. Online, `resolveBookingLocation` refuses a missing studio once there are several, so a booking never lands at the wrong one.
+- **Admin:** `getAdminScope` gives the studio being viewed (cookie `daybook_studio`, picked in the sidebar) for the calendar, new bookings and the day's money. Bookings, bills, GST and reports have their own `?studio=` filter (default: all). A front desk login may be kept to one studio (`users.location_id`): other studios' bookings answer 404, except that a customer's history shows them read-only.
+- **Links:** each studio's own booking link is `/book?studio=<slug>` (copy it in Settings → Studios).
 
 ### Booking amount
 - Owner sets either a **fixed amount** or a **percentage** of the total in `settings`; a service may have `booking_amount_override_paise`. For multi-service bookings, use the largest applicable override, or the settings rule if none applies. Never exceed the total.
@@ -224,8 +239,8 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 | Email outbox | `email_outbox.status` | `server/email.ts`: pending → sending → sent; a failure goes back to pending with backoff, then failed after `MAX_ATTEMPTS`; older than a day → expired; stuck in sending for 10 min → pending | `tests/server/notifications.test.ts` |
 | Leave | `staff_leave.status` | requested → approved or rejected (front desk, `server/admin/staff-admin.ts`); a technician may withdraw (delete) only while requested | `tests/server/staff-portal.test.ts` |
 | Bill | `bills.status` | `lib/billing.ts`: closed → void (owner, with a reason); both final. One closed bill per booking; a billed booking can't be reopened (admin or staff) until its bill is voided | `tests/lib/billing.test.ts`, `tests/server/billing.test.ts` |
-| Day close | `day_closes` (one row per date) | `server/money.ts` / `lib/drawer.ts`: not counted → counted; counting again replaces the count (front desk: today only; owner: any past day) | `tests/lib/drawer.test.ts`, `tests/server/money.test.ts` |
-| Booking flow (client) | `step` 0–4 in `components/booking/booking-flow.tsx` | Steps only go back through the progress bar; any change before paying clears the hold (`clearFrom`); `outcome` replaces the flow with the confirmation | none (Playwright later) |
+| Day close | `day_closes` (one row per date and studio) | `server/money.ts` / `lib/drawer.ts`: not counted → counted; counting again replaces the count (front desk: today only; owner: any past day) | `tests/lib/drawer.test.ts`, `tests/server/money.test.ts` |
+| Booking flow (client) | `step` (`ALL_STEPS`) in `components/booking/booking-flow.tsx` | studio (only with several) → services → artist → time → details → pay. Steps only go back through the progress bar; changing the studio drops services it doesn't offer; any change before paying clears the hold (`clearFrom`); `outcome` replaces the flow with the confirmation | none (Playwright later) |
 
 ### Payments (Razorpay)
 1. Client asks server to hold a slot → server validates everything, creates a `pending` booking + Razorpay **order** for `amount_due_now_paise`, stores a `payments` row.
@@ -249,7 +264,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - Order: lines → subtotal → discount (₹ or whole %, spread over the lines) → GST per line → total rounded to ₹1 ("Round off") → minus what was paid online, plus tip = paid now as UPI / cash / card (must add up exactly). Booked services keep their snapshot price; services added at the counter use today's menu price; custom items are allowed. The server recomputes everything.
 - GST (owner, Settings → Billing and GST): `regular` = tax invoice at 18%, CGST + SGST (place of supply = the salon's state from the GSTIN); `composition` = bill of supply, no tax; `none` = plain bill. Menu prices include GST by default. A GST mode without a GSTIN blocks billing. Bills snapshot these settings, so reprints never change. *(Decided by the owner, 2026-12-14; a CA should confirm before a real salon goes live.)*
 - Discounts: the front desk up to `front_desk_max_discount_percent` (default 10%), the owner any; a discount needs a reason. Tips go to an artist and aren't part of the bill's value.
-- Numbers: `PREFIX/2627/0001`, consecutive per financial year (April–March) from `invoice_counters` inside the same transaction; ≤ 16 characters. A closed bill never changes: the owner voids it (number kept, shown VOID) and the visit is billed again.
+- Numbers: `PREFIX/2627/0001`, consecutive per studio and financial year (April–March) from `invoice_counters` inside the same transaction; ≤ 16 characters. A closed bill never changes: the owner voids it (number kept, shown VOID) and the visit is billed again.
 - Receipts: `/receipt/<bill id>?k=<HMAC>` (`receiptKey` in `server/billing.ts`), private like the manage link, printable on A4 or an 80mm thermal roll, shareable on WhatsApp. If more was paid online than the bill, checkout refuses until the owner refunds the difference.
 
 ### Money at the counter (`/admin/money`, `server/money.ts`, rules in `lib/drawer.ts`)
@@ -278,7 +293,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 ## 8. Auth and permissions
 
 - Better Auth with database sessions. **No public sign-up.** Owner creates receptionist and staff accounts.
-- Roles: `owner` (everything), `receptionist` (bookings, calendar, walk-ins; no settings, no refunds), `staff` (own bookings only).
+- Roles: `owner` (everything), `receptionist` (bookings, calendar, walk-ins, optionally at one studio only; no settings, no refunds), `staff` (own bookings only).
 - **Every admin/staff route handler checks the session and role on the server.** `proxy.ts` (formerly middleware) is only a convenience redirect, not the security boundary.
 - Staff queries are always scoped `where staff_id = <session staff_id>`. Customer phone numbers are hidden from staff unless a setting allows it.
 - Only `owner` can refund, change prices, change booking-amount settings, manage users, or see **Reports**.
@@ -368,7 +383,7 @@ Every status column is a state machine. Change a lifecycle in its module first, 
 - **Phase 0 — Setup:** repo, tooling, env, database, migrations.
 - **Phase 1 — Launch:** public site, booking + Razorpay, owner admin, notifications, deploy.
 - **Phase 2 — Staff and operations:** staff login/portal, leave requests, refunds, customer self-cancel link, reminders.
-- **Phase 3 — Growth:** seniority pricing, reports, multi-technician simultaneous bookings.
+- **Phase 3 — Growth:** seniority pricing, reports, several studios per salon, multi-technician simultaneous bookings.
 
 Build only what belongs to the current phase.
 

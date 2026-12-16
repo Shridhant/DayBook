@@ -305,6 +305,12 @@ export function ReportView({ report, today, openHours }: { report: Report; today
             </Panel>
           </div>
 
+          {report.studios.length > 0 && (
+            <Panel title="Studios" description="Side by side for this period. Pick one above for its full report.">
+              <StudiosTable report={report} />
+            </Panel>
+          )}
+
           <Panel title="Artists" description="Utilisation is booked time as a share of shift time (after leave and closures).">
             <ArtistsTable report={report} />
           </Panel>
@@ -589,7 +595,7 @@ function ServicesTable({ report }: { report: Report }) {
   );
   if (report.services.length === 0) return <p className="text-[13px] text-muted">Nothing in this period.</p>;
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full min-w-[320px] text-[13px]">
         <thead className="text-left text-xs text-muted">
           <tr>
@@ -661,6 +667,45 @@ function ArtistsTable({ report }: { report: Report }) {
                 <td className="py-2 text-right">{formatPercent(ratio(a.noShows, a.completed + a.noShows))}</td>
                 <td className="py-2 text-right">{a.tipsPaise ? formatINR(a.tipsPaise) : "–"}</td>
                 <td className="py-2 text-right">{a.clients}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StudiosTable({ report }: { report: Report }) {
+  const maxRevenue = Math.max(1, ...report.studios.map((s) => s.revenuePaise));
+  return (
+    <div className="thin-scroll overflow-x-auto">
+      <table className="w-full min-w-[600px] text-[13px]">
+        <thead className="text-left text-xs text-muted">
+          <tr>
+            <th className={TH}>Studio</th>
+            <th className={cn(TH, "text-right")}>Bookings</th>
+            <th className={cn(TH, "pl-6")}>Revenue</th>
+            <th className={cn(TH, "pl-6")}>Utilisation</th>
+            <th className={cn(TH, "text-right")}>No-shows</th>
+            <th className={cn(TH, "text-right")}>Clients</th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {report.studios.map((s) => {
+            const util = ratio(s.bookedMinutes, s.capacityMinutes);
+            return (
+              <tr key={s.id} className="border-t border-line">
+                <td className="py-2 pr-3 font-medium">{s.name}</td>
+                <td className="py-2 text-right">{s.bookings}</td>
+                <td className="py-2 pl-6">
+                  <MiniBar share={s.revenuePaise / maxRevenue} label={formatINR(s.revenuePaise)} />
+                </td>
+                <td className="py-2 pl-6">
+                  <MiniBar share={util} label={formatPercent(util)} />
+                </td>
+                <td className="py-2 text-right">{s.noShows}</td>
+                <td className="py-2 text-right">{s.clients}</td>
               </tr>
             );
           })}

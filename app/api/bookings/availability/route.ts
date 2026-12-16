@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { formatTime, isDateKey } from "@/lib/time";
 import { AvailabilityError, getAvailability } from "@/server/availability-query";
+import { resolveBookingLocation } from "@/server/locations";
 import { clientIp, hitRateLimit, LIMITS, tooManyRequests } from "@/server/rate-limit";
 
 /**
- * GET /api/bookings/availability?date=2026-11-20&services=<uuid>,<uuid>[&staff=<uuid>]
+ * GET /api/bookings/availability?date=2026-11-20&services=<uuid>,<uuid>[&staff=<uuid>][&studio=<uuid>]
  *
  * Public, so it returns start times only, never which technicians are free.
  * Always fresh (reads the request and the database, so Next renders it per request).
@@ -19,6 +20,8 @@ const querySchema = z.object({
     .transform((v) => [...new Set(v.split(",").map((s) => s.trim()).filter(Boolean))])
     .pipe(z.array(uuid).min(1, "Choose at least one service").max(10)),
   staff: uuid.optional(),
+  /** Required once the salon has several studios. */
+  studio: uuid.optional(),
 });
 
 const noStore = { "Cache-Control": "no-store" };
@@ -38,6 +41,7 @@ export async function GET(request: Request) {
 
   try {
     const result = await getAvailability({
+      locationId: await resolveBookingLocation(parsed.data.studio),
       date: parsed.data.date,
       serviceIds: parsed.data.services,
       staffId: parsed.data.staff,

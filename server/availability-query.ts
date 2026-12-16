@@ -19,7 +19,7 @@ const ADMIN_WINDOW_DAYS = 365;
 
 export class AvailabilityError extends Error {
   constructor(
-    public readonly code: "unknown_service" | "unknown_staff" | "staff_not_qualified",
+    public readonly code: "unknown_service" | "unknown_staff" | "staff_not_qualified" | "unknown_location",
     message: string,
   ) {
     super(message);
@@ -34,6 +34,8 @@ export type AvailabilityResult = {
 };
 
 export async function getAvailability(params: {
+  /** The studio: its hours, closed days and the artists on shift there. */
+  locationId: string;
   date: DateKey;
   serviceIds: string[];
   /** Restrict to one technician; omit for "Any available". */
@@ -49,7 +51,7 @@ export async function getAvailability(params: {
   forAdmin?: boolean;
   now?: Date;
 }): Promise<AvailabilityResult> {
-  const { date, serviceIds, staffId, ignoreHoldsOfPhone, ignoreBookingId, forAdmin } = params;
+  const { locationId, date, serviceIds, staffId, ignoreHoldsOfPhone, ignoreBookingId, forAdmin } = params;
   const now = params.now ?? new Date();
   const weekday = weekdayOf(date);
   const day = istDayRange(date);
@@ -60,8 +62,9 @@ export async function getAvailability(params: {
     sql<{ id: string; duration_min: number }[]>`
       select id, duration_min from services where active and id in ${sql(serviceIds)}`,
     sql<{ opens_at: string; closes_at: string }[]>`
-      select opens_at, closes_at from opening_hours where weekday = ${weekday}`,
-    sql<{ id: string }[]>`select id from salon_closures where date = ${date}`,
+      select opens_at, closes_at from opening_hours where location_id = ${locationId} and weekday = ${weekday}`,
+    sql<{ id: string }[]>`select id from salon_closures
+      where date = ${date} and (location_id is null or location_id = ${locationId})`,
   ]);
 
   if (services.length !== serviceIds.length) {
@@ -93,7 +96,8 @@ export async function getAvailability(params: {
       : await Promise.all([
           sql<{ staff_id: string; starts_at: string; ends_at: string }[]>`
             select staff_id, starts_at, ends_at from staff_shifts
-            where weekday = ${weekday} and staff_id in ${sql(staffIds)}`,
+            where location_id = ${locationId} and weekday = ${weekday} and staff_id in ${sql(staffIds)}`,
+          // At any studio: an artist can only be in one place at a time.
           sql<{ staff_id: string; starts_at: Date; ends_at: Date; status: BookingStatus; hold_expires_at: Date | null }[]>`
             select staff_id, starts_at, ends_at, status, hold_expires_at from bookings
             where staff_id in ${sql(staffIds)}

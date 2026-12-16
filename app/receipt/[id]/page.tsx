@@ -46,7 +46,7 @@ async function ReceiptLoader({ params, searchParams }: Pick<PageProps<"/receipt/
 
 function ReceiptBody({ receipt: r }: { receipt: Receipt }) {
   const name = r.legalName || site.legalName || site.name;
-  const address = r.billingAddress || site.address;
+  const address = r.billingAddress || r.place.address;
   const state = r.gstin ? gstState(r.gstin) : null;
   const regular = r.gstMode === "regular";
   const half = r.gstRatePercent / 2;
@@ -61,10 +61,10 @@ function ReceiptBody({ receipt: r }: { receipt: Receipt }) {
       )}
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
         <div className="min-w-0">
-          <p className="text-[1.25em] font-semibold">{site.name}</p>
+          <p className="text-[1.25em] font-semibold">{r.place.title}</p>
           {name !== site.name && <p>{name}</p>}
           {address && <p className="whitespace-pre-line text-muted">{address}</p>}
-          {site.phone && <p className="text-muted">{site.phone}</p>}
+          {r.place.phone && <p className="text-muted">{r.place.phone}</p>}
           {r.gstin && <p className="mt-1">GSTIN: <span className="font-mono">{r.gstin}</span></p>}
         </div>
         <div className="text-right">

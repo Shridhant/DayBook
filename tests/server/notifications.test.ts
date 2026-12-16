@@ -103,22 +103,22 @@ describe("onBookingConfirmed", () => {
 
 describe("in-app read state", () => {
   it("is tracked per person", async () => {
-    const before1 = await listNotifications(ids.u1);
-    const before2 = await listNotifications(ids.u2);
+    const before1 = await listNotifications({ id: ids.u1, locationId: null });
+    const before2 = await listNotifications({ id: ids.u2, locationId: null });
     expect(before1.unread).toBeGreaterThan(0);
     expect(before1.unread).toBe(before2.unread);
 
     await markNotificationsRead(ids.u1, [before1.items[0].id]);
-    expect((await listNotifications(ids.u1)).unread).toBe(before1.unread - 1);
-    expect((await listNotifications(ids.u2)).unread).toBe(before2.unread);
+    expect((await listNotifications({ id: ids.u1, locationId: null })).unread).toBe(before1.unread - 1);
+    expect((await listNotifications({ id: ids.u2, locationId: null })).unread).toBe(before2.unread);
 
     await markNotificationsRead(ids.u2, "all");
-    expect((await listNotifications(ids.u2)).unread).toBe(0);
+    expect((await listNotifications({ id: ids.u2, locationId: null })).unread).toBe(0);
   });
 
   it("doesn't show older notifications to someone who joined later", async () => {
     const [late] = await testSql`insert into users (name, email, role) values ('Late', ${`late-${tag}@daybook.test`}, 'receptionist') returning id`;
-    expect((await listNotifications(late.id)).items.filter((n) => n.title.includes("Mira"))).toHaveLength(0);
+    expect((await listNotifications({ id: late.id, locationId: null })).items.filter((n) => n.title.includes("Mira"))).toHaveLength(0);
     await testSql`delete from users where id = ${late.id}`;
   });
 });
@@ -196,6 +196,7 @@ describe("templates", () => {
       items: [{ name: "Gel", pricePaise: 120000 }],
       totalPaise: 120000,
       paidPaise: 50000,
+      place: { id: "s1", name: "Safdarjung", title: "Daybook", several: false, address: "Delhi", phone: "+91 98765 43210", whatsapp: "919876543210", mapsUrl: "https://maps.google.com/" },
       notes: "<a href=evil>",
     };
     const mail = ownerBookingConfirmedEmail(b, "Daybook");

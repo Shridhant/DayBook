@@ -4,7 +4,7 @@ import { addDays, istToday, timeToMinutes, weekdayOf } from "@/lib/time";
 import { applyBookingAction, createAdminBooking, getAdminBooking } from "@/server/admin/bookings";
 import { AdminError } from "@/server/admin/http";
 import { closeBill, getReceipt, isValidReceiptKey, receiptKey, updateBillingSettings, voidBill, type CheckoutInput } from "@/server/billing";
-import { cleanupBookingEvents, testSql } from "../helpers/test-db";
+import { cleanupBookingEvents, MAIN_STUDIO, testSql } from "../helpers/test-db";
 
 /**
  * Billing at the counter, against the TEST database. Bookings are made on today+12 (their own
@@ -24,7 +24,7 @@ beforeAll(async () => {
   [savedSettings] = await testSql`select gst_mode, gstin, prices_include_gst, invoice_prefix, front_desk_max_discount_percent, billing_since from settings`;
   await testSql`update settings set billing_since = '2000-01-01'`;
   await testSql`insert into opening_hours (weekday, opens_at, closes_at) values (${WEEKDAY}, '09:00', '21:00')
-                on conflict (weekday) do update set opens_at = '09:00', closes_at = '21:00'`;
+                on conflict (location_id, weekday) do update set opens_at = '09:00', closes_at = '21:00'`;
   const [cat] = await testSql`insert into service_categories (name, slug) values ('BL', ${`${tag}-cat`}) returning id`;
   const [gel] = await testSql`insert into services (category_id, name, slug, price_paise, duration_min)
                               values (${cat.id}, 'Gel', ${`${tag}-gel`}, 120000, 60) returning id`;
@@ -72,6 +72,7 @@ afterAll(async () => {
 /** A past visit (Gel, plus Nail art when asked) with `paid` captured online. */
 async function pastVisit(time: string, opts: { art?: boolean; paid?: number } = {}) {
   const b = await createAdminBooking({
+    locationId: MAIN_STUDIO,
     serviceIds: opts.art ? [ids.gel, ids.art] : [ids.gel],
     staffId: ids.a,
     date: DATE,
@@ -197,6 +198,7 @@ describe("checking a visit out", () => {
 
   it("won't bill a future visit, or a GST bill without a GSTIN", async () => {
     const future = await createAdminBooking({
+      locationId: MAIN_STUDIO,
       serviceIds: [ids.gel],
       staffId: ids.a,
       date: DATE,

@@ -10,6 +10,8 @@ import { useMotionSafe } from "@/lib/use-motion-safe";
 import type { CatalogService } from "@/server/catalog";
 
 export type SummaryProps = {
+  /** The chosen studio's name; undefined for a salon with one, null while none is chosen. */
+  studio: string | null | undefined;
   services: CatalogService[];
   artistName: string | null;
   date: string | null;
@@ -31,14 +33,14 @@ function totals(services: CatalogService[]) {
 
 /** Desktop: sticky card beside the steps (DESIGN.md §11.5, lg+). */
 export function SummaryCard(props: SummaryProps) {
-  const { services, artistName, date, slotMinutes, continueLabel, canContinue, busy, onContinue, note } = props;
+  const { studio, services, artistName, date, slotMinutes, continueLabel, canContinue, busy, onContinue, note } = props;
   const t = totals(services);
 
   return (
     <aside className="card sticky top-24 hidden p-6 lg:block" aria-label="Booking summary">
       <h2 className="text-[18px] font-semibold tracking-[-0.01em]">Your booking</h2>
       {services.length === 0 ? (
-        <p className="mt-3 text-[15px] text-muted">Choose one or more services to get started.</p>
+        <p className="mt-3 text-[15px] text-muted">{studio === null ? "Choose a studio to get started." : "Choose one or more services to get started."}</p>
       ) : (
         <ul className="mt-4 space-y-2 text-[15px]">
           {services.map((s) => (
@@ -54,6 +56,12 @@ export function SummaryCard(props: SummaryProps) {
       )}
 
       <dl className="mt-4 space-y-1.5 border-t border-line pt-4 text-[14px]">
+        {studio !== undefined && (
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted">Studio</dt>
+            <dd className="text-right">{studio ?? "—"}</dd>
+          </div>
+        )}
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Duration</dt>
           <dd className="tabular-nums">{services.length ? formatDuration(t.duration) : "—"}</dd>
@@ -88,7 +96,7 @@ export function SummaryCard(props: SummaryProps) {
 
 /** Phones and tablets: fixed glass bar at the bottom (DESIGN.md §11.5 "Summary bar"). */
 export function SummaryBar(props: SummaryProps) {
-  const { services, continueLabel, canContinue, busy, onContinue } = props;
+  const { studio, services, continueLabel, canContinue, busy, onContinue } = props;
   const t = totals(services);
   const m = useMotionSafe({ initial: { y: "100%" }, animate: { y: 0 }, exit: { y: "100%" } }, SURFACE_SPRING);
   const visible = Boolean(continueLabel);
@@ -104,7 +112,7 @@ export function SummaryBar(props: SummaryProps) {
             <div className="min-w-0 flex-1">
               <p className="truncate text-[14px] text-muted">
                 {services.length === 0
-                  ? "No services yet"
+                  ? (studio ?? (studio === null ? "No studio yet" : "No services yet"))
                   : `${services.length} service${services.length > 1 ? "s" : ""} · ${formatDuration(t.duration)}`}
               </p>
               <p className="text-[18px] font-semibold tabular-nums">

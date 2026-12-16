@@ -9,6 +9,7 @@ import { site } from "@/lib/site";
 import { istToday } from "@/lib/time";
 import { requirePageUser } from "@/server/admin/auth";
 import { OWNER_ONLY } from "@/server/admin/http";
+import { getAdminScope, pickLocation } from "@/server/admin/locations";
 import { getReport, getReportOptions, type Report } from "@/server/reports";
 
 export const metadata: Metadata = { title: "Reports" };
@@ -19,8 +20,11 @@ function one(value: string | string[] | undefined) {
 
 /** Owner-only analytics (AGENTS.md §8: reports show revenue, so the front desk doesn't see them). */
 export default async function ReportsPage({ searchParams }: PageProps<"/admin/reports">) {
-  await requirePageUser(OWNER_ONLY);
+  const user = await requirePageUser(OWNER_ONLY);
   const sp = await searchParams;
+  const scope = await getAdminScope(user);
+  const several = scope.options.length > 1;
+  const studio = several ? (scope.options.find((l) => l.id === pickLocation(scope, one(sp.studio))) ?? null) : null;
   const today = istToday();
   const { preset, range } = resolveRange({ preset: one(sp.range), from: one(sp.from), to: one(sp.to) }, today);
   const options = await getReportOptions();
@@ -30,7 +34,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
   const categoryId = options.categories.some((c) => c.id === one(sp.category)) ? (one(sp.category) ?? null) : null;
   const source = REPORT_SOURCES.includes(one(sp.source) as ReportSource) ? (one(sp.source) as ReportSource) : null;
 
-  const report = await getReport({ ...range, staffId, categoryId, source });
+  const report = await getReport({ ...range, locationId: studio?.id ?? null, staffId, categoryId, source });
 
   return (
     <>
@@ -41,14 +45,15 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
             Reports <span aria-hidden className="mx-1">/</span> {PRESET_LABEL[preset]}
           </nav>
           <h2 className="mt-1 text-2xl font-semibold tracking-tight text-balance">{formatRangeLabel(range)}</h2>
-          <p className="mt-1 text-[13px] text-muted">Revenue, bookings and how full the chairs were at {site.name}.</p>
+          <p className="mt-1 text-[13px] text-muted">Revenue, bookings and how full the chairs were at {site.name}{studio && `, ${studio.name}`}.</p>
         </div>
         <div className="mb-6">
           <ReportFilters
-            values={{ preset, ...range, staff: staffId ?? "", category: categoryId ?? "", source: source ?? "" }}
+            values={{ preset, ...range, studio: studio?.id ?? "", staff: staffId ?? "", category: categoryId ?? "", source: source ?? "" }}
+            studios={several ? scope.options : []}
             staff={options.staff}
             categories={options.categories}
-            exportFile={{ name: exportName(range), csv: reportCsv(report) }}
+            exportFile={{ name: exportName(range, studio?.name), csv: reportCsv(report) }}
           />
         </div>
         <ReportView report={report} today={today} openHours={options.openHours} />
@@ -57,8 +62,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/admin/re
   );
 }
 
-function exportName({ from, to }: { from: string; to: string }): string {
-  const slug = site.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+function exportName({ from, to }: { from: string; to: string }, studio?: string): string {
+  const slug = `${site.name}${studio ? ` ${studio}` : ""}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return `${slug}-report-${from}-to-${to}.csv`;
 }
 
@@ -81,6 +86,21 @@ function reportCsv(report: Report): string {
       a.clients,
     ]),
   ];
+  if (report.studios.length) {
+    rows.push(
+      [],
+      ["Studio", "Bookings", "No-shows", "Revenue before GST (Rs)", "Booked hours", "Shift hours", "Clients"],
+      ...report.studios.map((s) => [
+        s.name,
+        s.bookings,
+        s.noShows,
+        csvRupees(s.revenuePaise),
+        (s.bookedMinutes / 60).toFixed(1),
+        (s.capacityMinutes / 60).toFixed(1),
+        s.clients,
+      ]),
+    );
+  }
   const t = report.summary.takings;
   if (t) {
     rows.push(

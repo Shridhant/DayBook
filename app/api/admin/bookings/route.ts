@@ -8,6 +8,7 @@ import { AvailabilityError } from "@/server/availability-query";
 /** POST /api/admin/bookings — walk-in or phone booking, confirmed immediately, paid at the studio. */
 
 const bodySchema = z.object({
+  locationId: z.uuid("Choose a studio"),
   serviceIds: z
     .array(z.uuid())
     .min(1, "Choose at least one service")
@@ -35,6 +36,10 @@ export async function POST(request: Request) {
       { error: "invalid_request", message: issue?.message ?? "Invalid request", field: issue?.path.join(".") },
       { status: 400 },
     );
+  }
+
+  if (user.locationId && user.locationId !== parsed.data.locationId) {
+    return Response.json({ error: "forbidden", message: "You can only work with your own studio." }, { status: 403 });
   }
 
   try {

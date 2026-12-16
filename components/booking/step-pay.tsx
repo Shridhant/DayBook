@@ -23,6 +23,7 @@ function useSecondsLeft(until: string) {
 
 export function PayStep({
   hold,
+  studio,
   cancelWindowHours,
   busy,
   error,
@@ -30,6 +31,8 @@ export function PayStep({
   onPickTime,
 }: {
   hold: HoldDto;
+  /** Named only when the salon has several. */
+  studio: string | undefined;
   cancelWindowHours: number;
   busy: boolean;
   error: PayError | null;
@@ -67,6 +70,7 @@ export function PayStep({
           </p>
           <p className="mt-0.5 text-[15px] text-muted">
             with {hold.staff.name} · {formatDuration(duration)}
+            {studio && ` · ${studio} studio`}
           </p>
           <ul className="mt-4 space-y-2 border-t border-line pt-4 text-[15px]">
             {hold.items.map((item) => (

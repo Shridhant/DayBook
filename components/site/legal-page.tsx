@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Container, Eyebrow } from "@/components/ui/page-section";
+import type { LocationContact } from "@/lib/locations";
 import { site, telLink, whatsappLink } from "@/lib/site";
+import { getCatalog } from "@/server/catalog";
 
 /** Shared layout for the policy pages: readable long-form text at 16px (DESIGN.md §11.1). */
 export function LegalPage({ title, updated, intro, children }: { title: string; updated: string; intro?: ReactNode; children: ReactNode }) {
@@ -28,27 +30,59 @@ export function LegalPage({ title, updated, intro, children }: { title: string; 
 
 export const businessName = () => site.legalName || site.name;
 
-/** Contact lines from lib/site.ts; anything not filled in is simply omitted. */
-export function ContactLines() {
-  const tel = telLink();
-  const whatsapp = whatsappLink("Hi! I have a question about my booking.");
-  const lines = [
-    site.address && <li key="a">Address: {site.address}</li>,
-    tel && (
-      <li key="p">
-        Phone: <a href={tel}>{site.phone}</a>
-      </li>
-    ),
-    whatsapp && (
-      <li key="w">
-        WhatsApp: <a href={whatsapp}>message us</a>
-      </li>
-    ),
-    site.email && (
-      <li key="e">
-        Email: <a href={`mailto:${site.email}`}>{site.email}</a>
-      </li>
-    ),
-  ].filter(Boolean);
-  return lines.length ? <ul>{lines}</ul> : <p>Contact details will be added here shortly.</p>;
+/**
+ * How to reach the salon; anything not filled in is simply omitted. With several studios each one
+ * gets its own lines, and the salon's email comes last.
+ */
+export async function ContactLines() {
+  const { locations } = await getCatalog();
+  const several = locations.length > 1;
+  const email = site.email && (
+    <li>
+      Email: <a href={`mailto:${site.email}`}>{site.email}</a>
+    </li>
+  );
+  if (!several) {
+    const { contact } = locations[0];
+    if (!contact.address && !contact.phone && !contact.whatsapp && !site.email) return <p>Contact details will be added here shortly.</p>;
+    return (
+      <ul>
+        <StudioLines contact={contact} />
+        {email}
+      </ul>
+    );
+  }
+  return (
+    <>
+      {locations.map((l) => (
+        <div key={l.id}>
+          <p className="font-medium">{l.name}</p>
+          <ul>
+            <StudioLines contact={l.contact} />
+          </ul>
+        </div>
+      ))}
+      {email && <ul>{email}</ul>}
+    </>
+  );
+}
+
+function StudioLines({ contact }: { contact: LocationContact }) {
+  const tel = telLink(contact.phone);
+  const whatsapp = whatsappLink("Hi! I have a question about my booking.", contact.whatsapp);
+  return (
+    <>
+      {contact.address && <li>Address: {contact.address}</li>}
+      {tel && (
+        <li>
+          Phone: <a href={tel}>{contact.phone}</a>
+        </li>
+      )}
+      {whatsapp && (
+        <li>
+          WhatsApp: <a href={whatsapp}>message us</a>
+        </li>
+      )}
+    </>
+  );
 }

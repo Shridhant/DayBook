@@ -65,7 +65,7 @@ export default async function CustomerHistoryPage({ params, searchParams }: Page
   const base = `/admin/customers/${id}/history`;
   const filtered = Object.values(filters).some((v) => v !== undefined);
   const thisYear = istToday().slice(0, 4);
-  const artists = catalog.staff.map(({ id, name, serviceIds }) => ({ id, name, serviceIds }));
+  const artists = catalog.staff.map(({ id, name, serviceIds, locationIds }) => ({ id, name, serviceIds, locationIds }));
 
   return (
     <>

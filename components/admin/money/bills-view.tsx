@@ -1,5 +1,6 @@
 import { Download, ReceiptText } from "lucide-react";
 import Link from "next/link";
+import { StudioFilter } from "@/components/admin/location-switcher";
 import { Pager, toQuery } from "@/components/admin/pager";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/calendar";
@@ -9,18 +10,20 @@ import { Select } from "@/components/ui/menu";
 import { PAYMENT_LABEL } from "@/lib/billing";
 import { BILL_METHOD_FILTERS, type BillFilters } from "@/lib/drawer";
 import { formatINR } from "@/lib/money";
+import { cn } from "@/lib/utils";
 import { BILLS_PAGE_SIZE, type BillRow, type BillTotals } from "@/server/money";
 import { BillsTable } from "./day-view";
 
 /** Owner: every bill, filtered by date, status, payment method or a search, with a CSV export. */
-export function BillsView({ filters, page, rows, total, totals }: { filters: BillFilters; page: number; rows: BillRow[]; total: number; totals: BillTotals }) {
-  const query = { from: filters.from, to: filters.to, status: filters.status ?? undefined, method: filters.method ?? undefined, q: filters.q ?? undefined };
+export function BillsView({ several, filters, page, rows, total, totals }: { several: boolean; filters: BillFilters; page: number; rows: BillRow[]; total: number; totals: BillTotals }) {
+  const query = { from: filters.from, to: filters.to, studio: filters.locationId ?? undefined, status: filters.status ?? undefined, method: filters.method ?? undefined, q: filters.q ?? undefined };
   return (
     <div className="space-y-3">
-      <form method="get" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]" data-print-hide>
+      <form method="get" className={cn("grid gap-2 sm:grid-cols-2", several ? "lg:grid-cols-3 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto]" : "lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]")} data-print-hide>
         <input type="hidden" name="tab" value="bills" />
         <DateField name="from" defaultValue={filters.from} aria-label="From date" />
         <DateField name="to" defaultValue={filters.to} aria-label="To date" />
+        <StudioFilter value={filters.locationId} />
         <Select
           name="status"
           defaultValue={filters.status ?? ""}
@@ -62,7 +65,7 @@ export function BillsView({ filters, page, rows, total, totals }: { filters: Bil
             {totals.gstPaise > 0 && <> · {formatINR(totals.gstPaise)} GST</>}
             {totals.tipsPaise > 0 && <> · {formatINR(totals.tipsPaise)} tips</>}
           </p>
-          <BillsTable rows={rows} />
+          <BillsTable rows={rows} showStudio={several} />
           <Pager page={page} pageSize={BILLS_PAGE_SIZE} total={total} href={(p) => `/admin/money${toQuery({ tab: "bills", ...query, page: p })}`} />
         </>
       )}
