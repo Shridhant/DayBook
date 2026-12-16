@@ -413,5 +413,5 @@ Build only what belongs to the current phase.
 - **A feature only some salons want** gets a switch in `SalonFeatures` (`lib/salon-config.ts`), built once and turned on per salon. Check it on the server as well as in the UI. Don't write `if (salon === "…")`.
 - Things the owner edits day to day (prices, staff, photos, settings) belong in the admin and database, not in `salons/`.
 - **Nothing about one salon goes in shared code, the starter data or another salon's folder.** No secrets in `salons/`: those are in the server's `~/salons/<salon>/.env.production.local`.
-- **Migrations** run on each salon's database when it's deployed, before the switch, so they must also work with the release that's still live (add first, remove in a later release).
+- **Migrations** run on each salon's database when it's deployed, before the build (which reads the database) and the switch, so they must also work with the release that's still live (add first, remove in a later release).
 - `tests/lib/salons.test.ts` checks every salon's file (colours, readable buttons, demo mode off). Other tests run as the demo salon.

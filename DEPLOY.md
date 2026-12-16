@@ -284,15 +284,17 @@ What `deploy.sh` does instead:
 
 1. Clones `main` into a new folder in the salon's releases (`~/daybook-releases/` for the demo) and links
    its settings into it.
-2. Runs `npm ci` and `npm run build` there. **The live site keeps running.** If the build fails,
-   the folder is deleted and nothing else changes.
-3. For a client's salon with database changes: backs up its database, then applies them.
-4. Starts the new build on port **3199** and loads `/`, `/book`, `/admin/login` and every script
+2. Runs `npm ci` there. **The live site keeps running.**
+3. For a client's salon with database changes: backs up its database, then applies them. This comes
+   before the build because the build reads the database to make the public pages.
+4. Runs `npm run build`. If it fails, the folder is deleted and the live site carries on. Database
+   changes from step 3 stay; they're written to work with the live release too.
+5. Starts the new build on port **3199** and loads `/`, `/book`, `/admin/login` and every script
    and stylesheet the home page links. Any failure stops here, again without touching the site.
-5. Points `current` (`~/daybook` for the demo) at the new folder and restarts PM2 (a second or two of downtime, as before).
-6. Checks the live app on its own port the same way. If it doesn't pass, it switches back to the previous
+6. Points `current` (`~/daybook` for the demo) at the new folder and restarts PM2 (a second or two of downtime, as before).
+7. Checks the live app on its own port the same way. If it doesn't pass, it switches back to the previous
    release on its own and deletes the new one.
-7. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
+8. Keeps the newest 3 releases (each about 650 MB, mostly its own `node_modules`: keep ~2 GB free)
    and never deletes the live one or the one before it.
 
 Deploying the commit that's already live does nothing; `FORCE=1 bash ~/daybook/deploy/deploy.sh demo`
@@ -308,6 +310,9 @@ with `cd ~/daybook && git pull` (this doesn't touch the running app), then run
 
 New migrations for the **demo**: `npm run db:migrate` from your laptop (same `DATABASE_URL`), before
 deploying it. Clients' databases are updated by their deploy.
+
+The scripts run from `~/daybook`, the demo's live release, so a change to a script in `deploy/` works
+for clients only after the demo has been deployed.
 
 ## Check the demo works
 

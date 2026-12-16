@@ -137,8 +137,9 @@ prune() {
 }
 
 # Database changes in the new release, for salons whose database is on this server (the demo's are
-# applied from the laptop). Before the checks, which need the new tables; so a migration must also
-# work with the release that's still live. The database is backed up first.
+# applied from the laptop). Before the build, which already reads the new tables to make the public
+# pages; so a migration must also work with the release that's still live, and stays if the build
+# then fails. The database is backed up first.
 migrate() {
   if [ ! -f "$OWNER_ENV" ]; then return; fi
   command -v dbmate >/dev/null || die "dbmate not found (DEPLOY.md, \"Once per server\")."
@@ -180,12 +181,14 @@ deploy() {
   INCOMING="$dir" # removed on failure until it goes live
   ln -s "$SHARED_ENV" "$dir/.env.production.local"
 
-  log "Building $sha for $SALON (the live site keeps running)"
+  log "Installing $sha for $SALON (the live site keeps running)"
   # --include=dev: the build needs Tailwind and TypeScript even if the shell sets NODE_ENV.
-  (cd "$dir" && npm ci --include=dev --no-audit --no-fund && SALON="$SALON" npm run build) ||
-    die "Build failed. Nothing changed. $still"
+  (cd "$dir" && npm ci --include=dev --no-audit --no-fund) || die "Install failed. Nothing changed. $still"
 
   migrate "$dir"
+
+  log "Building"
+  (cd "$dir" && SALON="$SALON" npm run build) || die "Build failed. The site wasn't switched. $still"
 
   log "Trying the new build on port $CHECK_PORT"
   (cd "$dir" && SALON="$SALON" exec node node_modules/next/dist/bin/next start -H 127.0.0.1 -p "$CHECK_PORT") >"$dir/.check.log" 2>&1 &
