@@ -13,7 +13,6 @@ import { canMove, type BookingStatus } from "@/lib/booking-status";
 import { newlyConfirmed } from "@/lib/calendar-live";
 import { dropProblem, snapToInterval } from "@/lib/calendar-move";
 import { formatDate, formatTime, istToday, toIst } from "@/lib/time";
-import { useIsClient } from "@/lib/use-is-client";
 import { cn } from "@/lib/utils";
 import type { AdminBooking, DaySchedule } from "@/server/admin/bookings";
 import { BookingSheet } from "./booking-sheet";
@@ -22,6 +21,7 @@ import { useAdminScope } from "./location-switcher";
 import { movedToast, postMove } from "./move-booking-dialog";
 import { useBookingDrag, type DragTarget } from "./use-booking-drag";
 import { useLiveSchedule, type LiveStatus } from "./use-live-schedule";
+import { useNowMinutes } from "./use-now-minutes";
 
 const PX_PER_MIN = 1.6; // 30 min = 48px: room for time + name + service at 13px
 const COLUMN_MIN_WIDTH = 168;
@@ -45,18 +45,6 @@ const STATUS_TREATMENT: Partial<Record<AdminBooking["status"], string>> = {
 /** "4:30 pm" → "4:30pm", "6:00 am" → "6am": compact, like a phone calendar. */
 function shortTime(min: number) {
   return formatTime(min).replace(":00", "").replace(" ", "");
-}
-
-function useNowMinutes(date: string) {
-  const isClient = useIsClient();
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  if (!isClient) return null;
-  const ist = toIst(now);
-  return ist.date === date && date === istToday(now) ? ist.minutes : null;
 }
 
 /** Minutes a booking really lasts (its end is clipped to midnight on the calendar). */

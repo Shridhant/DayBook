@@ -5,6 +5,7 @@ import { isInIndia, PERSON_KINDS } from "@/lib/attendance";
 import { COUNTER_METHODS, GST_MODES, GSTIN_PATTERN } from "@/lib/billing";
 import { STAFF_ACTIONS } from "@/lib/booking-status";
 import { TIPS_PAYOUTS } from "@/lib/drawer";
+import { SEAT_STATUSES } from "@/lib/seats";
 import { isDateKey, timeToMinutes } from "@/lib/time";
 import { rupeesSchema } from "./http";
 
@@ -282,4 +283,9 @@ export const closeDaySchema = z.object({
 });
 
 /** `amount` is the owed figure the owner saw, in paise (not typed by them). */
+/* ---------- Seats ---------- */
+
+/** null = back to automatic (follows the bookings). */
+export const seatStatusSchema = z.object({ staffId: z.uuid(), locationId: z.uuid("Choose a studio"), status: z.enum(SEAT_STATUSES).nullable() });
+
 export const payTipsSchema = z.object({ staffId: z.uuid(), amountPaise: z.number().int().positive() });
