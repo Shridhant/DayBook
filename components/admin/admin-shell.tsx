@@ -71,7 +71,7 @@ const SECTIONS: { title: string | null; items: NavItem[] }[] = [
     title: null,
     items: [
       { href: "/admin/today", label: "Calendar", icon: CalendarDays },
-      { href: "/admin/seats", label: "Seats", icon: Armchair },
+      ...(site.features.seats ? [{ href: "/admin/seats", label: "Seats", icon: Armchair }] : []),
       { href: "/admin/bookings", label: "Bookings", icon: ListChecks },
       { href: "/admin/bookings/new", label: "New booking", icon: Plus },
       { href: "/admin/customers", label: "Customers", icon: Contact },

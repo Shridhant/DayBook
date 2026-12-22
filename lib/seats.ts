@@ -1,147 +1,90 @@
+import { formatInstantTime, istToday, toIst, type Weekday } from "./time";
+
 /**
- * Seats (decided by the owner, 2026-12-21): each artist working at a studio on a day is one seat.
- * How full it is comes from the bookings; what's happening in it right now comes from the bookings
- * too, unless the front desk set a status by hand for today (`seat_statuses`), which wins.
- * A hand-set status is only shown: it never changes bookings or availability.
- * All times are IST minutes since midnight of the day being looked at.
+ * Seats: the studio's real chairs and stations, in groups the front desk names (AGENTS.md §7
+ * "Seats"). Pure rules shared by the server, the admin board and the public live view.
  */
 
-export type Span = { start: number; end: number };
-
-export const SEAT_STATUSES = ["occupied", "free", "break", "closed"] as const;
+export const SEAT_STATUSES = ["free", "occupied", "break", "out"] as const;
 export type SeatStatus = (typeof SEAT_STATUSES)[number];
 
 export const SEAT_STATUS_LABEL: Record<SeatStatus, string> = {
-  occupied: "In the chair",
   free: "Free",
+  occupied: "Occupied",
   break: "On a break",
-  closed: "Not taking clients",
+  out: "Not in use",
 };
 
-/* ---------- Spans ---------- */
+export type SeatTone = "success" | "accent" | "warning" | "neutral";
+export const SEAT_TONE: Record<SeatStatus, SeatTone> = { free: "success", occupied: "accent", break: "warning", out: "neutral" };
 
-/** Sorted, with overlapping and touching spans joined; empty ones dropped. */
-export function mergeSpans(spans: readonly Span[]): Span[] {
-  const sorted = spans.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start);
-  const out: Span[] = [];
-  for (const s of sorted) {
-    const last = out.at(-1);
-    if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
-    else out.push({ start: s.start, end: s.end });
+/** "Free in about…" choices when a seat is marked occupied, in minutes; null = not sure. */
+export const FREE_IN_OPTIONS = [15, 30, 45, 60, 90] as const;
+export const MAX_FREE_IN_MIN = 240;
+
+export const MAX_GROUP_SEATS = 30;
+export const SEAT_NAME_MAX = 40;
+
+/** What a seat's row says. */
+export type SeatState = { status: SeatStatus; freeAt: Date | null; statusAt: Date };
+
+/**
+ * The seat as it is now. Occupied and On a break are about one day: set on an earlier day (in
+ * India) they read as free, so a chair nobody reset last night doesn't look busy all morning.
+ * Not in use stays until someone changes it. A "free around" time that has passed is dropped.
+ */
+export function seatNow(seat: SeatState, now: Date): { status: SeatStatus; freeAt: Date | null } {
+  if ((seat.status === "occupied" || seat.status === "break") && istToday(seat.statusAt) !== istToday(now)) {
+    return { status: "free", freeAt: null };
   }
-  return out;
+  const freeAt = seat.status === "occupied" && seat.freeAt && seat.freeAt > now ? seat.freeAt : null;
+  return { status: seat.status, freeAt };
 }
 
-/** The parts of `from` not covered by `cut`. */
-export function subtractSpans(from: readonly Span[], cut: readonly Span[]): Span[] {
-  const cuts = mergeSpans(cut);
-  const out: Span[] = [];
-  for (const span of mergeSpans(from)) {
-    let start = span.start;
-    for (const c of cuts) {
-      if (c.end <= start || c.start >= span.end) continue;
-      if (c.start > start) out.push({ start, end: c.start });
-      start = Math.max(start, c.end);
-    }
-    if (start < span.end) out.push({ start, end: span.end });
+/** "Free around 4:30 pm", rounded up to 5 minutes so customers aren't given false precision. */
+export function freeAroundLabel(freeAt: Date): string {
+  const step = 5 * 60_000;
+  return `Free around ${formatInstantTime(new Date(Math.ceil(freeAt.getTime() / step) * step))}`;
+}
+
+export type SeatCounts = Record<SeatStatus, number> & { total: number };
+
+export function countSeats(statuses: readonly SeatStatus[]): SeatCounts {
+  const counts: SeatCounts = { free: 0, occupied: 0, break: 0, out: 0, total: statuses.length };
+  for (const s of statuses) counts[s] += 1;
+  return counts;
+}
+
+/** Seats that take clients today: everything but Not in use. */
+export const inUseCount = (c: SeatCounts) => c.total - c.out;
+
+/**
+ * Names for `count` new seats in a group: "Nails 1", "Nails 2"… after the highest number already
+ * used with that group name, so adding more never repeats a name.
+ */
+export function nextSeatNames(groupName: string, existing: readonly string[], count: number): string[] {
+  const base = groupName.trim().slice(0, SEAT_NAME_MAX - 3);
+  const prefix = `${base.toLowerCase()} `;
+  let highest = 0;
+  for (const name of existing) {
+    const lower = name.trim().toLowerCase();
+    if (!lower.startsWith(prefix)) continue;
+    const n = Number(lower.slice(prefix.length));
+    if (Number.isInteger(n) && n > highest) highest = n;
   }
-  return out;
+  return Array.from({ length: count }, (_, i) => `${base} ${highest + i + 1}`);
 }
 
-/** The parts covered by both. */
-export function intersectSpans(a: readonly Span[], b: readonly Span[]): Span[] {
-  const out: Span[] = [];
-  for (const x of mergeSpans(a)) {
-    for (const y of mergeSpans(b)) {
-      const start = Math.max(x.start, y.start);
-      const end = Math.min(x.end, y.end);
-      if (end > start) out.push({ start, end });
-    }
-  }
-  return out;
+/** Opening hours by weekday (0 = Sunday), minutes since IST midnight; missing = closed. */
+export type OpeningHours = Partial<Record<Weekday, { opens: number; closes: number }>>;
+
+export type StudioOpen = { open: true } | { open: false; opensAt: number | null };
+
+/** Is the studio open right now? Closed: `opensAt` is today's opening time if it's still to come. */
+export function studioOpenNow(hours: OpeningHours, closedToday: boolean, now: Date): StudioOpen {
+  const { weekday, minutes } = toIst(now);
+  const today = hours[weekday];
+  if (closedToday || !today) return { open: false, opensAt: null };
+  if (minutes >= today.opens && minutes < today.closes) return { open: true };
+  return { open: false, opensAt: minutes < today.opens ? today.opens : null };
 }
-
-export const spanMinutes = (spans: readonly Span[]) => spans.reduce((total, s) => total + s.end - s.start, 0);
-
-/* ---------- A seat's day ---------- */
-
-export type SeatDay = {
-  /** When the seat takes clients: shifts at this studio minus approved leave; none on a closed day. */
-  open: Span[];
-  capacityMin: number;
-  /** Booked minutes inside the open time. */
-  bookedMin: number;
-  /** Open time with no booking, in order. */
-  gaps: Span[];
-};
-
-export function seatDay({ shifts, leave, booked, closed }: { shifts: readonly Span[]; leave: readonly Span[]; booked: readonly Span[]; closed: boolean }): SeatDay {
-  const open = closed ? [] : subtractSpans(shifts, leave);
-  return {
-    open,
-    capacityMin: spanMinutes(open),
-    bookedMin: spanMinutes(intersectSpans(open, booked)),
-    gaps: subtractSpans(open, booked),
-  };
-}
-
-/** Booked share of the open time, 0–1 (a booking past closing never makes it more than full). */
-export const fillShare = (bookedMin: number, capacityMin: number) => (capacityMin > 0 ? Math.min(1, bookedMin / capacityMin) : 0);
-
-/** Free minutes from `now` to the end of the day. */
-export const freeLeft = (gaps: readonly Span[], now: number) => spanMinutes(gaps.map((g) => ({ start: Math.max(g.start, now), end: g.end })).filter((g) => g.end > g.start));
-
-/* ---------- Right now ---------- */
-
-export type SeatBooking = Span & { id: string };
-
-export type LiveSeat =
-  /** A client is booked into the chair right now (even outside the shift: they're still there). */
-  | { kind: "busy"; bookingId: string; until: number }
-  /** On shift with nobody booked: free until the next booking or the end of the shift. */
-  | { kind: "free"; until: number; nextBookingId: string | null }
-  | { kind: "leave"; until: number }
-  /** Not on shift now; `next` = when they start again today, null = done for the day (or not working). */
-  | { kind: "off"; next: number | null };
-
-export function liveSeat({ open, leave, bookings, now }: { open: readonly Span[]; leave: readonly Span[]; bookings: readonly SeatBooking[]; now: number }): LiveSeat {
-  const sorted = [...bookings].sort((a, b) => a.start - b.start);
-  const current = sorted.find((b) => b.start <= now && now < b.end);
-  if (current) return { kind: "busy", bookingId: current.id, until: Math.max(...sorted.filter((b) => b.start <= now && now < b.end).map((b) => b.end)) };
-
-  const away = leave.find((l) => l.start <= now && now < l.end);
-  if (away) return { kind: "leave", until: away.end };
-
-  const next = sorted.find((b) => b.start > now) ?? null;
-  const span = open.find((s) => s.start <= now && now < s.end);
-  if (span) return { kind: "free", until: Math.min(span.end, next?.start ?? span.end), nextBookingId: next?.id ?? null };
-
-  return { kind: "off", next: open.find((s) => s.start > now)?.start ?? null };
-}
-
-/* ---------- What the seat shows ---------- */
-
-export type SeatTone = "accent" | "success" | "warning" | "danger" | "neutral";
-
-/** The pill on a seat: a hand-set status wins over what the bookings say. `live` is null before the clock is known. */
-export function seatBadge(status: SeatStatus | null, live: LiveSeat | null): { label: string; tone: SeatTone } {
-  if (status) return { label: SEAT_STATUS_LABEL[status], tone: status === "occupied" ? "accent" : status === "free" ? "success" : status === "break" ? "warning" : "danger" };
-  switch (live?.kind) {
-    case "busy":
-      return { label: "In the chair", tone: "accent" };
-    case "free":
-      return { label: "Free", tone: "success" };
-    case "leave":
-      return { label: "On leave", tone: "neutral" };
-    case "off":
-      return { label: live.next === null ? "Off" : "Not started", tone: "neutral" };
-    default:
-      return { label: "Automatic", tone: "neutral" };
-  }
-}
-
-/** Someone is in the chair now. */
-export const isFilledNow = (status: SeatStatus | null, live: LiveSeat | null) => (status ? status === "occupied" : live?.kind === "busy");
-
-/** The seat is staffed now (in use, free or on a short break), so it counts towards "filled now". */
-export const isOpenNow = (status: SeatStatus | null, live: LiveSeat | null) => (status ? status !== "closed" : live?.kind === "busy" || live?.kind === "free");

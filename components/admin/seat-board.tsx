@@ -1,295 +1,524 @@
 "use client";
 
-import { Armchair, CalendarOff, Check, ChevronDown, Gauge, Hourglass, RotateCcw } from "lucide-react";
-import { useState } from "react";
-import { Avatar } from "@/components/ui/avatar";
-import { StatusPill } from "@/components/ui/badge";
+import { ExternalLink, EyeOff, Globe, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { EmptyState, Stat, StatEm } from "@/components/ui/card";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { OptionCard } from "@/components/ui/choice";
+import { ConfirmDialog, Dialog, DialogContent } from "@/components/ui/dialog";
+import { Field, Input } from "@/components/ui/input";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { Switch } from "@/components/ui/toggle";
+import { SEAT_COLOR, SeatChair } from "@/components/seats/seat-chair";
+import { upcoming, useClock } from "@/components/seats/use-clock";
 import {
-  fillShare, freeLeft, isFilledNow, isOpenNow, liveSeat, SEAT_STATUS_LABEL, SEAT_STATUSES, seatBadge, seatDay, spanMinutes,
-  type LiveSeat, type SeatDay, type SeatStatus, type Span,
+  countSeats, FREE_IN_OPTIONS, freeAroundLabel, inUseCount, MAX_GROUP_SEATS, SEAT_NAME_MAX, SEAT_STATUS_LABEL, SEAT_STATUSES,
+  type SeatStatus,
 } from "@/lib/seats";
-import { formatDuration, formatInstantTime, formatTime } from "@/lib/time";
+import { formatDuration, formatInstantTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import type { SeatRow } from "@/server/seats";
+import type { AdminSeat, AdminSeatGroup, SeatBoard as Board } from "@/server/seats";
 import { adminFetch, useMutation } from "./admin-kit";
 import { useLiveSchedule } from "./use-live-schedule";
-import { useNowMinutes } from "./use-now-minutes";
 
 /**
- * The Seats page (rules in lib/seats.ts): one row per artist working here that day, with how full
- * their day is and, today, who is in the chair now. The front desk can set a seat's status by hand
- * for today; it's only shown, never changes bookings. Updates live, like the calendar.
+ * The Seats page (AGENTS.md §7 "Seats"): the studio's chairs in named groups. Tap a seat to set it
+ * free, occupied, on a break or not in use; that's all it does (bookings never change). Groups and
+ * seats are added, renamed, hidden from the website or removed here too. Updates live, like the
+ * calendar, so two front-desk screens agree.
  */
 
-type Props = {
-  date: string;
-  isToday: boolean;
-  locationId: string;
-  version: string;
-  opening: Span | null;
-  closureReason: string | null;
-  seats: SeatRow[];
-  notWorking: string[];
-};
+const SUGGESTED_GROUPS = ["Nails", "Pedicure", "Hair", "Lashes", "Brows", "Spa"];
 
-type Seat = { row: SeatRow; day: SeatDay; live: LiveSeat | null };
+type Open =
+  | { kind: "seat"; seatId: string }
+  | { kind: "removeSeat"; seat: AdminSeat }
+  | { kind: "newGroup"; name: string }
+  | { kind: "renameGroup"; group: AdminSeatGroup }
+  | { kind: "addSeats"; group: AdminSeatGroup }
+  | { kind: "removeGroup"; group: AdminSeatGroup };
 
-export function SeatBoard({ date, isToday, locationId, version, opening, closureReason, seats: rows, notWorking }: Props) {
-  const now = useNowMinutes(date);
+/** A tap shown straight away, until the refreshed board (a newer version) arrives. */
+type Optimistic = { version: string; seats: Record<string, { status: SeatStatus; freeAt: string | null }> };
+
+export function SeatBoard({ locationId, studioActive, board, version }: { locationId: string; studioActive: boolean; board: Board; version: string }) {
+  const [open, setOpen] = useState<Open | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Never refresh under an open menu: the row could move away from the pointer.
-  useLiveSchedule({ date, locationId, version, paused: menuOpen });
+  const [optimistic, setOptimistic] = useState<Optimistic>({ version, seats: {} });
+  const { run } = useMutation();
+  const now = useClock();
+  useLiveSchedule({ url: `/api/admin/seats/version?studio=${locationId}`, version, paused: open !== null || menuOpen });
 
-  const seats: Seat[] = rows.map((row) => {
-    const day = seatDay({ shifts: row.shifts, leave: row.leave, booked: row.bookings, closed: closureReason !== null });
-    return { row, day, live: now === null ? null : liveSeat({ open: day.open, leave: row.leave, bookings: row.bookings, now }) };
-  });
+  const shown = (seat: AdminSeat): AdminSeat => {
+    const tap = optimistic.version === version ? optimistic.seats[seat.id] : undefined;
+    return tap ? { ...seat, ...tap } : seat;
+  };
+  const groups = board.groups.map((g) => ({ ...g, seats: g.seats.map(shown) }));
+  const allSeats = groups.flatMap((g) => g.seats);
+  const seatOpen = open?.kind === "seat" ? groups.flatMap((g) => g.seats.map((s) => ({ seat: s, group: g }))).find((x) => x.seat.id === open.seatId) : undefined;
+  const close = () => setOpen(null);
 
-  if (seats.length === 0) {
-    return (
-      <EmptyState icon={closureReason ? CalendarOff : Armchair} title={closureReason ?? "No seats on this day"}>
-        {closureReason ? "The studio is closed." : "Nobody has hours here on this day."}
-      </EmptyState>
-    );
+  function setStatus(seat: AdminSeat, status: SeatStatus, freeInMin: number | null) {
+    // Shown until the refresh brings the server's own time; the clock is at most 30s behind.
+    const freeAt = status === "occupied" && freeInMin && now !== null ? new Date(now + freeInMin * 60_000).toISOString() : null;
+    setOptimistic((o) => ({ version, seats: { ...(o.version === version ? o.seats : {}), [seat.id]: { status, freeAt } } }));
+    close();
+    void run(async () => {
+      try {
+        await adminFetch(`/api/admin/seats/${seat.id}/status`, { method: "PUT", body: { status, freeInMin } });
+      } catch (error) {
+        setOptimistic((o) => ({ ...o, seats: Object.fromEntries(Object.entries(o.seats).filter(([id]) => id !== seat.id)) }));
+        throw error;
+      }
+    });
   }
 
-  const capacity = seats.reduce((t, s) => t + s.day.capacityMin, 0);
-  const booked = seats.reduce((t, s) => t + s.day.bookedMin, 0);
-  const free = seats.reduce((t, s) => t + (now === null ? spanMinutes(s.day.gaps) : freeLeft(s.day.gaps, now)), 0);
-  const filledNow = seats.filter((s) => isFilledNow(s.row.mark?.status ?? null, s.live)).length;
-  const openNow = seats.filter((s) => isOpenNow(s.row.mark?.status ?? null, s.live)).length;
-  const share = fillShare(booked, capacity);
-  const axis = axisFor(opening, rows);
-
   return (
-    <>
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {isToday ? (
-          <Stat
-            icon={Armchair}
-            label="Filled now"
-            description="Someone in the chair"
-            value={now === null ? "–" : filledNow}
-            total={now === null ? undefined : openNow}
-            unit="seats in use"
-            footer={
-              <>
-                <StatEm>{now === null ? "–" : Math.max(0, openNow - filledNow)}</StatEm> free right now
-              </>
-            }
-          />
-        ) : (
-          <Stat
-            icon={Armchair}
-            label="Seats"
-            description="Artists with hours here"
-            value={seats.length}
-            unit="working"
-            footer={
-              <>
-                <StatEm>{notWorking.length}</StatEm> not working here
-              </>
-            }
-          />
-        )}
-        <Stat icon={Gauge} tone="blue" label="Day filled" description="Booked time against open time" value={`${Math.round(share * 100)}%`} unit={`${formatDuration(booked)} of ${formatDuration(capacity)}`}>
-          <Meter share={share} />
-        </Stat>
-        <Stat
-          icon={Hourglass}
-          tone="green"
-          label="Free time"
-          description={isToday ? "From now until closing" : "Open time not booked"}
-          value={now === null && isToday ? "–" : formatDuration(free)}
-          unit={isToday ? "left today" : "not booked"}
-          className="col-span-2 lg:col-span-1"
-          footer={
-            <>
-              across <StatEm>{seats.filter((s) => (now === null ? spanMinutes(s.day.gaps) : freeLeft(s.day.gaps, now)) > 0).length}</StatEm> seats
-            </>
-          }
-        />
+    <div className="space-y-4">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+        <Overview seats={allSeats} />
+        <WebsiteCard locationId={locationId} isPublic={board.isPublic} studioActive={studioActive} />
       </div>
 
-      {closureReason && <p className="mb-3 rounded-xl bg-warning/8 p-3 text-[13px]">Closed: {closureReason}. Bookings still on this day are shown.</p>}
-
-      <section aria-label="Seats" className="card overflow-hidden">
-        <div className="hidden items-center gap-4 border-b border-line px-4 py-2 text-[11px] text-muted md:flex">
-          <span className="w-60 shrink-0">Artist</span>
-          <Axis axis={axis} />
-          <span className="w-24 shrink-0 text-right">Filled</span>
-          {isToday && <span className="w-32 shrink-0" />}
-        </div>
-        <ul className="divide-y divide-line">
-          {seats.map((seat) => (
-            <SeatLine key={seat.row.staffId} seat={seat} now={now} axis={axis} isToday={isToday} locationId={locationId} onMenuChange={setMenuOpen} />
+      {groups.length === 0 ? (
+        <EmptyBoard onAdd={(name) => setOpen({ kind: "newGroup", name })} />
+      ) : (
+        <>
+          {groups.map((group) => (
+            <GroupCard
+              key={group.id}
+              group={group}
+              now={now}
+              onSeat={(seat) => setOpen({ kind: "seat", seatId: seat.id })}
+              onMenuChange={setMenuOpen}
+              onAction={(kind) => setOpen({ kind, group })}
+            />
           ))}
-        </ul>
-      </section>
-
-      {notWorking.length > 0 && <p className="mt-3 text-[13px] text-muted">Not working here: {notWorking.join(", ")}</p>}
-    </>
-  );
-}
-
-/* ---------- One seat ---------- */
-
-function SeatLine({ seat, now, axis, isToday, locationId, onMenuChange }: { seat: Seat; now: number | null; axis: Span; isToday: boolean; locationId: string; onMenuChange: (open: boolean) => void }) {
-  const { row, day, live } = seat;
-  const status = row.mark?.status ?? null;
-  const badge = seatBadge(status, live);
-  const share = fillShare(day.bookedMin, day.capacityMin);
-  const freeMin = now === null ? spanMinutes(day.gaps) : freeLeft(day.gaps, now);
-  const summary = `${Math.round(share * 100)}% filled, ${formatDuration(freeMin)} free${now === null ? "" : " left"}`;
-
-  return (
-    <li className="flex flex-col gap-3 px-4 py-3.5 md:flex-row md:items-center md:gap-4">
-      <div className="flex min-w-0 items-start gap-3 md:w-60 md:shrink-0">
-        <Avatar name={row.name} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <p className="truncate text-[14px] font-medium">{row.name}</p>
-            {(isToday || status) && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
-          </div>
-          <p className="mt-0.5 text-[13px] text-muted">{detail(row, day, live, now)}</p>
-          {row.mark && (
-            <p className="mt-0.5 text-[12px] text-muted">
-              Set by hand{row.mark.setBy ? ` by ${row.mark.setBy}` : ""} at {formatInstantTime(new Date(row.mark.setAt))}
-            </p>
-          )}
-          {row.elsewhere && <p className="mt-0.5 text-[12px] text-muted">Also at {row.elsewhere}</p>}
-        </div>
-      </div>
-
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <Timeline day={day} row={row} now={now} axis={axis} />
-        <p className="w-24 shrink-0 text-right text-[13px] tabular-nums">
-          <span className="font-medium">{Math.round(share * 100)}%</span>
-          <span className="block text-[12px] text-muted">{formatDuration(freeMin)} free</span>
-        </p>
-        <span className="sr-only">{summary}</span>
-      </div>
-
-      {isToday && (
-        <div className="md:w-32 md:shrink-0 md:text-right">
-          <StatusMenu row={row} status={status} locationId={locationId} onOpenChange={onMenuChange} />
-        </div>
+          <button
+            type="button"
+            onClick={() => setOpen({ kind: "newGroup", name: "" })}
+            className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line text-[13px] font-medium text-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:ring-3 focus-visible:ring-accent/25"
+          >
+            <Plus aria-hidden className="size-4" /> Add a group
+          </button>
+        </>
       )}
-    </li>
+
+      {seatOpen && (
+        <SeatDialog
+          seat={seatOpen.seat}
+          groupName={seatOpen.group.name}
+          isPublic={board.isPublic}
+          now={now}
+          onStatus={(status, freeInMin) => setStatus(seatOpen.seat, status, freeInMin)}
+          onRemove={() => setOpen({ kind: "removeSeat", seat: seatOpen.seat })}
+          onClose={close}
+        />
+      )}
+      {open?.kind === "newGroup" && <GroupDialog mode={{ kind: "new", locationId, name: open.name, taken: groups.map((g) => g.name) }} onClose={close} />}
+      {open?.kind === "renameGroup" && <GroupDialog mode={{ kind: "rename", group: open.group }} onClose={close} />}
+      {open?.kind === "addSeats" && <AddSeatsDialog group={open.group} onClose={close} />}
+      <ConfirmDialog
+        open={open?.kind === "removeGroup"}
+        onOpenChange={(o) => !o && close()}
+        tone="danger"
+        title={open?.kind === "removeGroup" ? `Remove ${open.group.name}?` : "Remove group?"}
+        description={open?.kind === "removeGroup" ? `Its ${open.group.seats.length === 1 ? "seat goes" : `${open.group.seats.length} seats go`} too. Bookings aren't affected.` : undefined}
+        confirmLabel="Remove group"
+        onConfirm={async () => {
+          if (open?.kind === "removeGroup") await run(() => adminFetch(`/api/admin/seats/groups/${open.group.id}`, { method: "DELETE" }), `${open.group.name} removed`);
+        }}
+      />
+      <ConfirmDialog
+        open={open?.kind === "removeSeat"}
+        onOpenChange={(o) => !o && close()}
+        tone="danger"
+        title={open?.kind === "removeSeat" ? `Remove ${open.seat.name}?` : "Remove seat?"}
+        description="It disappears from this board and the website. Bookings aren't affected."
+        confirmLabel="Remove seat"
+        onConfirm={async () => {
+          if (open?.kind === "removeSeat") await run(() => adminFetch(`/api/admin/seats/${open.seat.id}`, { method: "DELETE" }), `${open.seat.name} removed`);
+        }}
+      />
+    </div>
   );
 }
 
-/** What's happening in the seat, in one line. */
-function detail(row: SeatRow, day: SeatDay, live: LiveSeat | null, now: number | null): string {
-  const hours = day.open.map((s) => `${formatTime(s.start)} – ${formatTime(s.end)}`).join(", ");
-  const count = `${row.bookings.length} booking${row.bookings.length === 1 ? "" : "s"}`;
-  if (now === null || live === null) return day.open.length ? `${hours} · ${count}` : row.leave.length ? "On leave" : count;
+/* ---------- Top: how many are free, and the website switch ---------- */
 
-  const booking = (id: string | null) => row.bookings.find((b) => b.id === id);
-  switch (live.kind) {
-    case "busy": {
-      const b = booking(live.bookingId);
-      return [b?.customer, b?.services, `till ${formatTime(live.until)}`].filter(Boolean).join(" · ");
-    }
-    case "free": {
-      const next = booking(live.nextBookingId);
-      return next && next.start === live.until ? `Next: ${next.customer} at ${formatTime(next.start)}` : `Free till ${formatTime(live.until)}`;
-    }
-    case "leave":
-      return `On leave till ${formatTime(live.until)}`;
-    case "off": {
-      if (live.next !== null) return `Starts at ${formatTime(live.next)}`;
-      const last = day.open.at(-1);
-      if (last && last.end <= now) return `Finished at ${formatTime(last.end)}`;
-      return row.leave.length ? "On leave today" : "Not on shift today";
-    }
-  }
-}
-
-function StatusMenu({ row, status, locationId, onOpenChange }: { row: SeatRow; status: SeatStatus | null; locationId: string; onOpenChange: (open: boolean) => void }) {
-  const { run, busy } = useMutation();
-  const set = (next: SeatStatus | null) =>
-    run(
-      () => adminFetch("/api/admin/seats", { method: "PUT", body: { staffId: row.staffId, locationId, status: next } }),
-      next ? `${row.name}: ${SEAT_STATUS_LABEL[next].toLowerCase()}` : `${row.name}: back to automatic`,
-    );
+function Overview({ seats }: { seats: AdminSeat[] }) {
+  const counts = countSeats(seats.map((s) => s.status));
+  const inUse = inUseCount(counts);
   return (
-    <Menu onOpenChange={onOpenChange}>
-      <MenuTrigger asChild>
-        <Button size="md" loading={busy} className="max-md:h-11 max-md:w-full" aria-label={`Set ${row.name}'s seat status`}>
-          Set status <ChevronDown />
-        </Button>
-      </MenuTrigger>
-      <MenuContent>
-        <MenuLabel>Today only</MenuLabel>
-        <MenuItem onSelect={() => set(null)} disabled={status === null}>
-          {status === null ? <Check /> : <RotateCcw />} Automatic (follows bookings)
-        </MenuItem>
-        <MenuSeparator />
+    <section aria-label="Right now" className="card flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+      <div>
+        <p className="text-[13px] font-medium text-muted">Free right now</p>
+        <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
+          {counts.free}
+          <span className="text-xl font-normal text-muted">/{inUse}</span>
+        </p>
+        <p className="text-[13px] text-muted">{inUse === counts.total ? "seats" : `seats in use · ${counts.out} not in use`}</p>
+      </div>
+      <ul className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px]">
         {SEAT_STATUSES.map((s) => (
-          <MenuItem key={s} onSelect={() => set(s)} disabled={status === s}>
-            <Check className={cn(status !== s && "invisible")} /> {SEAT_STATUS_LABEL[s]}
-          </MenuItem>
+          <li key={s} className="flex items-center gap-2">
+            <span aria-hidden className={cn("size-2.5 rounded-full", SEAT_COLOR[s].dot)} />
+            <span className="text-muted">{SEAT_STATUS_LABEL[s]}</span>
+            <span className="ml-auto font-medium tabular-nums">{counts[s]}</span>
+          </li>
         ))}
-      </MenuContent>
-    </Menu>
+      </ul>
+    </section>
   );
 }
 
-/* ---------- Timeline ---------- */
-
-/** The hours the bars cover: opening hours widened to anyone's shift or booking, whole hours. */
-function axisFor(opening: Span | null, rows: SeatRow[]): Span {
-  const spans = [...(opening ? [opening] : []), ...rows.flatMap((r) => [...r.shifts, ...r.bookings])];
-  if (spans.length === 0) return { start: 600, end: 1200 };
-  const start = Math.floor(Math.min(...spans.map((s) => s.start)) / 60) * 60;
-  const end = Math.ceil(Math.max(...spans.map((s) => s.end)) / 60) * 60;
-  return { start, end: Math.max(end, start + 60) };
-}
-
-const pct = (minutes: number, axis: Span) => `${((Math.min(Math.max(minutes, axis.start), axis.end) - axis.start) / (axis.end - axis.start)) * 100}%`;
-const place = (span: Span, axis: Span) => ({ left: pct(span.start, axis), right: `calc(100% - ${pct(span.end, axis)})` });
-
-function Axis({ axis }: { axis: Span }) {
-  const hours = axis.end - axis.start;
-  const step = hours > 12 * 60 ? 180 : 120;
-  const ticks: number[] = [];
-  for (let m = axis.start; m < axis.end; m += step) ticks.push(m);
+function WebsiteCard({ locationId, isPublic, studioActive }: { locationId: string; isPublic: boolean; studioActive: boolean }) {
+  const { run, busy } = useMutation();
   return (
-    <span className="relative h-4 min-w-0 flex-1">
-      {ticks.map((m) => (
-        <span key={m} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: pct(m, axis) }}>
-          {formatTime(m).replace(":00", "")}
-        </span>
-      ))}
-    </span>
+    <section aria-label="On the website" className="card flex items-start gap-3 p-4 sm:p-5">
+      <span className="stat-tile stat-tone-teal flex size-9 shrink-0 items-center justify-center rounded-[10px] text-white">
+        <Globe aria-hidden className="size-4.5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <label htmlFor="seats-public" className="text-[14px] font-medium">
+          Show live on the website
+        </label>
+        <p className="mt-0.5 text-[12px] text-muted">
+          {studioActive
+            ? "Customers see which seats are free on your home page and the live page, as you tap them. Seats you hide never show."
+            : "This studio is closed to customers, so its seats aren't shown yet."}
+        </p>
+        {isPublic && studioActive && (
+          <a href="/live" target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[13px] font-medium text-accent-hover hover:underline">
+            Open the live page <ExternalLink aria-hidden className="size-3.5" />
+          </a>
+        )}
+      </div>
+      <Switch
+        id="seats-public"
+        checked={isPublic}
+        disabled={busy}
+        onCheckedChange={(on) =>
+          run(() => adminFetch("/api/admin/seats/website", { method: "PUT", body: { locationId, isPublic: on } }), on ? "Seats are on the website" : "Seats hidden from the website")
+        }
+      />
+    </section>
   );
 }
 
-function Timeline({ day, row, now, axis }: { day: SeatDay; row: SeatRow; now: number | null; axis: Span }) {
+function EmptyBoard({ onAdd }: { onAdd: (name: string) => void }) {
   return (
-    <div aria-hidden className="relative h-3 min-w-0 flex-1 overflow-hidden rounded-full bg-hover">
-      {day.open.map((s) => (
-        <span key={`o${s.start}`} className="absolute inset-y-0 bg-success/20" style={place(s, axis)} />
-      ))}
-      {row.leave.map((s) => (
-        <span key={`l${s.start}`} className="absolute inset-y-0 bg-[repeating-linear-gradient(135deg,var(--color-line)_0_3px,transparent_3px_6px)]" style={place(s, axis)} />
-      ))}
-      {row.bookings.map((b) => (
-        <span key={b.id} className={cn("absolute inset-y-0 border-x border-surface bg-accent", b.status === "pending" && "bg-accent/45")} style={place(b, axis)} />
-      ))}
-      {now !== null && now >= axis.start && now <= axis.end && <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-danger" style={{ left: pct(now, axis) }} />}
+    <div className="flex flex-col items-center rounded-2xl border border-dashed border-line px-6 py-14 text-center">
+      <SeatChair status="free" className="size-16" />
+      <p className="mt-3 text-[14px] font-medium">Add your seats</p>
+      <p className="mt-1 max-w-sm text-[13px] text-muted">Make a group for each kind of chair, like Nails or Pedicure, and say how many there are.</p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        {SUGGESTED_GROUPS.slice(0, 3).map((name) => (
+          <Button key={name} size="md" onClick={() => onAdd(name)}>
+            <Plus /> {name}
+          </Button>
+        ))}
+        <Button size="md" variant="primary" onClick={() => onAdd("")}>
+          <Plus /> Another group
+        </Button>
+      </div>
     </div>
   );
 }
 
-function Meter({ share }: { share: number }) {
+/* ---------- A group of seats ---------- */
+
+type GroupAction = "renameGroup" | "addSeats" | "removeGroup";
+
+function GroupCard({
+  group,
+  now,
+  onSeat,
+  onMenuChange,
+  onAction,
+}: {
+  group: AdminSeatGroup;
+  now: number | null;
+  onSeat: (seat: AdminSeat) => void;
+  onMenuChange: (open: boolean) => void;
+  onAction: (kind: GroupAction) => void;
+}) {
+  const counts = countSeats(group.seats.map((s) => s.status));
+  const full = group.seats.length >= MAX_GROUP_SEATS;
   return (
-    <div className="h-1.5 overflow-hidden rounded-full bg-hover">
-      <div className="h-full rounded-full bg-accent" style={{ width: `${share * 100}%` }} />
-    </div>
+    <section aria-labelledby={`group-${group.id}`} className="card p-4 sm:p-5">
+      <header className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id={`group-${group.id}`} className="truncate text-[15px] font-semibold tracking-[-0.01em]">
+            {group.name}
+          </h2>
+          <p className="text-[12px] text-muted">
+            {group.seats.length === 0 ? "No seats yet" : `${counts.free} of ${inUseCount(counts)} free`}
+          </p>
+        </div>
+        <Menu onOpenChange={onMenuChange}>
+          <MenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="max-sm:size-11" aria-label={`${group.name}: more`}>
+              <MoreHorizontal />
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem disabled={full} onSelect={() => onAction("addSeats")}>
+              <Plus /> Add seats
+            </MenuItem>
+            <MenuItem onSelect={() => onAction("renameGroup")}>
+              <Pencil /> Rename
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem tone="danger" onSelect={() => onAction("removeGroup")}>
+              <Trash2 /> Remove group
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </header>
+      <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-7">
+        {group.seats.map((seat) => (
+          <li key={seat.id}>
+            <SeatTile seat={seat} now={now} onClick={() => onSeat(seat)} />
+          </li>
+        ))}
+        {!full && (
+          <li>
+            <button
+              type="button"
+              onClick={() => onAction("addSeats")}
+              aria-label={`Add seats to ${group.name}`}
+              className="flex h-full min-h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-line text-[12px] text-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:ring-3 focus-visible:ring-accent/25"
+            >
+              <Plus aria-hidden className="size-5" /> Add
+            </button>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/** "Occupied · free around 4:30 pm", short enough for a tile. */
+function tileLine(seat: AdminSeat, now: number | null): string {
+  const freeAt = upcoming(seat.freeAt, now);
+  return freeAt ? `till ~${formatInstantTime(freeAt)}` : SEAT_STATUS_LABEL[seat.status];
+}
+
+function SeatTile({ seat, now, onClick }: { seat: AdminSeat; now: number | null; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${seat.name}: ${SEAT_STATUS_LABEL[seat.status]}${seat.showOnWebsite ? "" : ", hidden from the website"}. Change`}
+      className={cn(
+        "relative flex min-h-28 w-full flex-col items-center rounded-2xl border px-2 pt-3 pb-2.5 text-center outline-none",
+        "transition-[background-color,border-color,box-shadow] duration-300 hover:shadow-[0_4px_14px_-6px_rgb(17_24_39/0.25)] focus-visible:ring-3 focus-visible:ring-accent/25",
+        SEAT_COLOR[seat.status].tile,
+      )}
+    >
+      {!seat.showOnWebsite && <EyeOff aria-hidden className="absolute top-2 right-2 size-3.5 text-muted" />}
+      <SeatChair status={seat.status} className="size-12 sm:size-14" />
+      <span className="mt-1.5 w-full truncate text-[13px] font-medium">{seat.name}</span>
+      <span className="w-full truncate text-[11px] text-muted">{tileLine(seat, now)}</span>
+    </button>
+  );
+}
+
+/* ---------- Dialogs ---------- */
+
+function SeatDialog({
+  seat,
+  groupName,
+  isPublic,
+  now,
+  onStatus,
+  onRemove,
+  onClose,
+}: {
+  seat: AdminSeat;
+  groupName: string;
+  isPublic: boolean;
+  now: number | null;
+  onStatus: (status: SeatStatus, freeInMin: number | null) => void;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
+  const { run, busy } = useMutation();
+  const [askFreeIn, setAskFreeIn] = useState(false);
+  const [name, setName] = useState(seat.name);
+  const freeAt = upcoming(seat.freeAt, now);
+  const setLine = seat.statusBy ? `Set by ${seat.statusBy} at ${formatInstantTime(new Date(seat.statusAt))}` : null;
+
+  function rename(e: FormEvent) {
+    e.preventDefault();
+    if (name.trim() === seat.name) return;
+    void run(() => adminFetch(`/api/admin/seats/${seat.id}`, { method: "PATCH", body: { name } }), "Seat renamed");
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent size="sm" title={seat.name} description={[groupName, freeAt ? freeAroundLabel(freeAt) : null, setLine].filter(Boolean).join(" · ")}>
+        <div role="group" aria-label="Status" className="grid grid-cols-2 gap-2">
+          {SEAT_STATUSES.map((s) => (
+            <OptionCard
+              key={s}
+              indicator="none"
+              selected={(askFreeIn ? "occupied" : seat.status) === s}
+              className="min-h-12 justify-start gap-2.5 px-3 text-[14px] font-medium"
+              onClick={() => (s === "occupied" ? setAskFreeIn(true) : onStatus(s, null))}
+            >
+              <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", SEAT_COLOR[s].dot)} />
+              {SEAT_STATUS_LABEL[s]}
+            </OptionCard>
+          ))}
+        </div>
+        {askFreeIn && (
+          <div>
+            <p className="mb-2 text-[13px] font-medium">Free again in about</p>
+            <div className="flex flex-wrap gap-2">
+              {FREE_IN_OPTIONS.map((m) => (
+                <Button key={m} size="md" className="max-sm:h-11" onClick={() => onStatus("occupied", m)}>
+                  {formatDuration(m)}
+                </Button>
+              ))}
+              <Button size="md" variant="muted" className="max-sm:h-11" onClick={() => onStatus("occupied", null)}>
+                Not sure
+              </Button>
+            </div>
+            <p className="mt-2 text-[12px] text-muted">Customers see roughly when it frees up.</p>
+          </div>
+        )}
+
+        <div className="space-y-4 border-t border-line pt-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <label htmlFor={`web-${seat.id}`} className="text-[13px] font-medium">
+                Show on the website
+              </label>
+              <p className="text-[12px] text-muted">{isPublic ? "Customers can see this seat." : "The website display is off for this studio."}</p>
+            </div>
+            <Switch
+              id={`web-${seat.id}`}
+              checked={seat.showOnWebsite}
+              disabled={busy}
+              onCheckedChange={(on) => run(() => adminFetch(`/api/admin/seats/${seat.id}`, { method: "PATCH", body: { showOnWebsite: on } }), on ? "Shown on the website" : "Hidden from the website")}
+            />
+          </div>
+          <form onSubmit={rename} className="flex items-end gap-2">
+            <Field label="Name" className="min-w-0 flex-1">
+              <Input value={name} maxLength={SEAT_NAME_MAX} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Button type="submit" size="md" loading={busy} disabled={!name.trim() || name.trim() === seat.name}>
+              Save
+            </Button>
+          </form>
+          <Button variant="danger" size="md" onClick={onRemove}>
+            <Trash2 /> Remove seat
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CountField({ value, onChange, max }: { value: number; onChange: (n: number) => void; max: number }) {
+  return (
+    <Field label="How many seats" hint={`Up to ${max}`}>
+      <div className="flex items-center gap-2">
+        <Button type="button" size="md" className="size-11 sm:size-9" aria-label="One fewer" disabled={value <= 1} onClick={() => onChange(value - 1)}>
+          −
+        </Button>
+        <Input
+          inputMode="numeric"
+          className="w-16 text-center tabular-nums"
+          value={String(value)}
+          onChange={(e) => {
+            const n = Number(e.target.value.replace(/\D/g, ""));
+            onChange(Math.min(max, Math.max(1, n || 1)));
+          }}
+        />
+        <Button type="button" size="md" className="size-11 sm:size-9" aria-label="One more" disabled={value >= max} onClick={() => onChange(value + 1)}>
+          +
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
+type GroupMode = { kind: "new"; locationId: string; name: string; taken: string[] } | { kind: "rename"; group: AdminSeatGroup };
+
+function GroupDialog({ mode, onClose }: { mode: GroupMode; onClose: () => void }) {
+  const { run, busy } = useMutation();
+  const [name, setName] = useState(mode.kind === "new" ? mode.name : mode.group.name);
+  const [count, setCount] = useState(4);
+  const taken = new Set((mode.kind === "new" ? mode.taken : []).map((n) => n.toLowerCase()));
+  const suggestions = SUGGESTED_GROUPS.filter((n) => !taken.has(n.toLowerCase()));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const ok =
+      mode.kind === "new"
+        ? await run(() => adminFetch("/api/admin/seats/groups", { method: "POST", body: { locationId: mode.locationId, name, count } }), `${name.trim()} added`)
+        : await run(() => adminFetch(`/api/admin/seats/groups/${mode.group.id}`, { method: "PATCH", body: { name } }), "Group renamed");
+    if (ok) onClose();
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent size="sm" title={mode.kind === "new" ? "Add a group" : `Rename ${mode.group.name}`} description={mode.kind === "new" ? "A kind of chair or station, and how many you have." : "Seats named after the group are renamed too."}>
+        <form id="seat-group" onSubmit={save} className="space-y-4">
+          <Field label="Name">
+            <Input value={name} maxLength={SEAT_NAME_MAX} placeholder="Nails" autoFocus onChange={(e) => setName(e.target.value)} />
+          </Field>
+          {mode.kind === "new" && suggestions.length > 0 && (
+            <div className="-mt-2 flex flex-wrap gap-1.5">
+              {suggestions.map((s) => (
+                <Button key={s} type="button" size="sm" variant={name === s ? "primary" : "muted"} className="max-sm:h-9" onClick={() => setName(s)}>
+                  {s}
+                </Button>
+              ))}
+            </div>
+          )}
+          {mode.kind === "new" && <CountField value={count} max={MAX_GROUP_SEATS} onChange={setCount} />}
+        </form>
+        <div className="flex justify-end gap-2">
+          <Button size="md" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="seat-group" size="md" variant="primary" loading={busy} disabled={!name.trim()}>
+            {mode.kind === "new" ? `Add ${count} seat${count === 1 ? "" : "s"}` : "Save"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddSeatsDialog({ group, onClose }: { group: AdminSeatGroup; onClose: () => void }) {
+  const { run, busy } = useMutation();
+  const max = MAX_GROUP_SEATS - group.seats.length;
+  const [count, setCount] = useState(Math.min(1, max));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (await run(() => adminFetch(`/api/admin/seats/groups/${group.id}/seats`, { method: "POST", body: { count } }), `${count} seat${count === 1 ? "" : "s"} added`)) onClose();
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent size="sm" title={`Add seats to ${group.name}`} description="They're numbered on from the last one. Rename any of them later.">
+        <form id="seat-add" onSubmit={save}>
+          <CountField value={count} max={max} onChange={setCount} />
+        </form>
+        <div className="flex justify-end gap-2">
+          <Button size="md" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="seat-add" size="md" variant="primary" loading={busy}>
+            Add {count} seat{count === 1 ? "" : "s"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -214,6 +214,7 @@ Check `node --version` is 22.18 or newer (`create-login.sh` needs it).
 2. Put their logo (transparent PNG) at `salons/glambykaizen/logo.png`, then
    `npm run brand:icons -- glambykaizen`.
    If they want attendance (clocking in and out), set `attendance: true` under `features` in their `site.ts`.
+   If they want live seats (a board of their chairs the front desk taps, shown on the website), set `seats: true`.
 3. Look at it with `SALON=glambykaizen npm run dev` (it shows the demo's services and bookings),
    run `npm test`, then commit and push to `main`.
 

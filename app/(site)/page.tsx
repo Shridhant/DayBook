@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import { CtaBand } from "@/components/site/cta-band";
 import { Hero } from "@/components/site/hero";
+import { LiveSeats } from "@/components/site/live-seats";
 import { PortfolioSection } from "@/components/site/portfolio-section";
 import { ReelsCarousel } from "@/components/site/reels";
 import { ServicesSection } from "@/components/site/services-section";
@@ -14,6 +17,7 @@ import { site } from "@/lib/site";
 import { minutesToTime } from "@/lib/time";
 import { getCatalog, type Catalog } from "@/server/catalog";
 import { getInstagramPosts, getPortfolio, getTestimonials } from "@/server/content";
+import { getPublicSeats, SEATS_ON } from "@/server/seats";
 
 export const metadata: Metadata = {
   title: { absolute: `${site.name} — ${site.tagline}` },
@@ -47,6 +51,13 @@ function jsonLd({ locations }: Catalog) {
   }));
 }
 
+/** Which seats are free right now; the rest of the page stays prerendered around it. */
+async function LiveSeatsSection() {
+  await connection();
+  const seats = await getPublicSeats();
+  return seats.studios.length > 0 ? <LiveSeats initial={seats} variant="section" /> : null;
+}
+
 export default async function HomePage() {
   const [catalog, portfolio, posts, testimonials] = await Promise.all([
     getCatalog(),
@@ -65,6 +76,11 @@ export default async function HomePage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(catalog)).replace(/</g, "\\u003c") }} />
       <Hero image={heroImage} staff={catalog.team} categories={catalog.categories} />
       <ServicesSection catalog={catalog} />
+      {SEATS_ON && (
+        <Suspense fallback={null}>
+          <LiveSeatsSection />
+        </Suspense>
+      )}
       <PortfolioSection items={portfolio} categories={catalog.categories} />
       {reels.length > 0 && (
         <PageSection>

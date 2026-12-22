@@ -166,7 +166,11 @@ export function DayCalendar({ schedule, initialSelectedId = null }: { schedule: 
     },
   });
 
-  const live = useLiveSchedule({ date: schedule.date, locationId: schedule.locationId, version: schedule.version, paused: Boolean(drag) || confirmOpen });
+  const live = useLiveSchedule({
+    url: `/api/admin/schedule/version?date=${schedule.date}&studio=${schedule.locationId}`,
+    version: schedule.version,
+    paused: Boolean(drag) || confirmOpen,
+  });
 
   // A refresh brought in bookings nobody here made (online, or a colleague's): say so, and mark them.
   useEffect(() => {

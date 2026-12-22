@@ -20,6 +20,8 @@ export const LIMITS = {
   availabilityPerIp: { limit: 600, windowSeconds: 60 },
   /** Manage-booking actions (cancel, move). Viewing times uses availabilityPerIp. */
   managePerIp: { limit: 20, windowSeconds: 600 },
+  /** The website's live seats, polled every 20s by each open page: room for a salon full of phones. */
+  seatsPerIp: { limit: 600, windowSeconds: 60 },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitResult = { allowed: boolean; remaining: number; retryAfterSeconds: number };

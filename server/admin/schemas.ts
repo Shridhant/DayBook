@@ -5,7 +5,7 @@ import { isInIndia, PERSON_KINDS } from "@/lib/attendance";
 import { COUNTER_METHODS, GST_MODES, GSTIN_PATTERN } from "@/lib/billing";
 import { STAFF_ACTIONS } from "@/lib/booking-status";
 import { TIPS_PAYOUTS } from "@/lib/drawer";
-import { SEAT_STATUSES } from "@/lib/seats";
+import { MAX_FREE_IN_MIN, MAX_GROUP_SEATS, SEAT_NAME_MAX, SEAT_STATUSES } from "@/lib/seats";
 import { isDateKey, timeToMinutes } from "@/lib/time";
 import { rupeesSchema } from "./http";
 
@@ -283,9 +283,29 @@ export const closeDaySchema = z.object({
 });
 
 /** `amount` is the owed figure the owner saw, in paise (not typed by them). */
+export const payTipsSchema = z.object({ staffId: z.uuid(), amountPaise: z.number().int().positive() });
+
 /* ---------- Seats ---------- */
 
-/** null = back to automatic (follows the bookings). */
-export const seatStatusSchema = z.object({ staffId: z.uuid(), locationId: z.uuid("Choose a studio"), status: z.enum(SEAT_STATUSES).nullable() });
+const seatName = z.string().trim().min(1, "Enter a name").max(SEAT_NAME_MAX, `Keep it to ${SEAT_NAME_MAX} characters`);
+const seatCount = z
+  .number("Enter how many seats")
+  .int("Enter a whole number")
+  .min(1, "Add at least one seat")
+  .max(MAX_GROUP_SEATS, `A group can have up to ${MAX_GROUP_SEATS} seats`);
 
-export const payTipsSchema = z.object({ staffId: z.uuid(), amountPaise: z.number().int().positive() });
+export const seatGroupCreateSchema = z.object({ locationId: z.uuid("Choose a studio"), name: seatName, count: seatCount });
+export const seatGroupRenameSchema = z.object({ name: seatName });
+export const seatAddSchema = z.object({ count: seatCount });
+
+export const seatUpdateSchema = z
+  .object({ name: seatName.optional(), showOnWebsite: z.boolean().optional() })
+  .refine((v) => v.name !== undefined || v.showOnWebsite !== undefined, "Nothing to change");
+
+/** `freeInMin` only counts with occupied: roughly when the seat will be free again (null = not sure). */
+export const seatStatusSchema = z.object({
+  status: z.enum(SEAT_STATUSES),
+  freeInMin: z.number().int().min(5).max(MAX_FREE_IN_MIN).nullable().default(null),
+});
+
+export const seatsPublicSchema = z.object({ locationId: z.uuid("Choose a studio"), isPublic: z.boolean() });

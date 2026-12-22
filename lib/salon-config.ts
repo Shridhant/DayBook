@@ -32,6 +32,8 @@ export type SalonFeatures = {
   demoMode: boolean;
   /** Artists and the front desk clock in and out, with a location check (AGENTS.md §7 "Attendance"). */
   attendance: boolean;
+  /** The studio's chairs on a board the front desk taps, shown live on the website (AGENTS.md §7 "Seats"). */
+  seats: boolean;
 };
 
 export type SalonConfig = {

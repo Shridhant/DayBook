@@ -103,6 +103,7 @@ components/site/       landing-page sections
 components/booking/    customer booking flow
 components/admin/      admin shell, calendar, booking panel, forms
 components/attendance/ clock in/out, who's in today, the month (admin and staff portal)
+components/seats/      the chair drawing and clock shared by the admin Seats board and the website's live seats
 components/            other shared UI (no data fetching, no secrets)
 server/                domain logic, server-only (availability, pricing, bookings, payments)
 lib/                   small utilities: db.ts, env.ts, time.ts (IST), money.ts, razorpay.ts, auth.ts
@@ -170,7 +171,9 @@ staff_day_shifts  staff_id, date, location_id, starts_at, ends_at
 staff_leave       staff_id, start_at, end_at, reason, status (requested|approved|rejected)
 attendance        staff_id? | user_id? (exactly one), date, location_id, in_at, out_at?, in/out: via, by, place?, distance_m?
 attendance_rota   staff_id, date, starts_at, ends_at  (what was planned, saved once the day is over)
-seat_statuses     staff_id, location_id, date, status (occupied|free|break|closed), set_by  (no row = follows the bookings)
+seat_groups       location_id, name (unique per studio), sort_order
+seats             group_id, name, status (free|occupied|break|out), free_at?, status_at, status_by?, show_on_website, sort_order
+                  (locations.seats_public = shown on the website; seat_statuses is unused, drop it in a later release)
 salon_closures    date, location_id? (NULL = every studio), reason
 customers         id, name, phone (unique, normalised 10-digit Indian), email?
 bookings          id, code (short human ref), customer_id, staff_id, location_id, start_at, end_at,
@@ -247,11 +250,11 @@ users / sessions  managed by Better Auth; app role on user: owner | receptionist
 - **Planned hours are saved per finished day** (`attendance_rota`, filled by `recordRota` from the every-minute job, or when a month is opened), because `staff_shifts` only knows the current week: changing it must not rewrite who was late last month. Counting starts the day attendance was first used.
 
 ### Seats (`/admin/seats`, rules in `lib/seats.ts`, data in `server/seats.ts`)
-*(Decided by the owner, 2026-12-21.)* Owner and front desk. **A seat is one artist working at the studio that day** (hours or a booking there).
-- **How full:** booked minutes inside their open time (shifts minus approved leave; none on a closed day) ÷ that open time. Pending holds, confirmed and done bookings fill a seat; no-shows and cancellations don't. The week strip counts the same way (`getSeatWeek`).
-- **Right now** (today only, computed on the client): in the chair, free (until the next booking or the end of the shift), on leave, or off.
-- **Status by hand:** the front desk may set a seat for **today** to In the chair / Free / On a break / Not taking clients, or back to automatic. It wins over the bookings on screen, lapses at midnight (one row per day), and **never changes bookings or availability**.
-- The page polls the day's fingerprint like the calendar, so `getScheduleVersion` includes `seat_statuses`.
+*(Decided by the owner, 2026-12-22; replaces the artist-based Seats page of 2026-12-21.)* Switched on per salon with `features.seats`. Owner and front desk do everything here.
+- **A seat is a real chair or station**, in groups the front desk names freely ("Nails", "Pedicure", "Hair"), per studio. New seats are numbered after the group ("Nails 3", `nextSeatNames`), up to `MAX_GROUP_SEATS` (30) a group; renaming a group renames the seats still named after it.
+- **Status is tapped by hand only**: Free / Occupied (optionally "free again in about" 15–90 min, stored as `free_at`) / On a break / Not in use. It **never changes bookings or availability**, and bookings never change it. Occupied and On a break lapse to Free on a new IST day (`seatNow`); Not in use stays.
+- **Website:** a studio's seats show only once its "Show live on the website" switch is on (`locations.seats_public`, off by default) and the studio is open to customers; each seat can be hidden (`show_on_website`). The home page has a live section (after Services) and `/live` shows every seat; both poll `GET /api/seats` (rate-limited, `LIMITS.seatsPerIp`) every 20s and have a Book now link per group (`/book?studio=<slug>` with several studios). Outside opening hours they say "Closed right now". Customers never see hidden seats or who set a status.
+- The board polls `GET /api/admin/seats/version` (`getSeatsVersion`) like the calendar, so two front-desk screens agree.
 
 ### Double-booking protection
 - Enforced by the **database**, not just the app: `btree_gist` + an `EXCLUDE USING gist (staff_id WITH =, tstzrange(start_at, end_at, '[)') WITH &&)` constraint on active bookings.
